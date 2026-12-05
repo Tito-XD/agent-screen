@@ -1,4 +1,4 @@
-//! Dots Engine's Orbit scene and 5×7 numerals adapted for native frame buffers.
+//! Dots Engine scenes and 5×7 numerals adapted for native frame buffers.
 //! These adapted parts use MIT + Commons Clause, not the project's plain MIT.
 //! See visuals/dot-matrix.json and licenses/LICENSE-DotsEngine.txt.
 use super::*;
@@ -7,7 +7,49 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Definition {
     font: DotFont,
+    animation: Animation,
+    breathe: Breathe,
+    ripple: Ripple,
+    wave: Wave,
+    weave: Weave,
     orbit: Orbit,
+}
+#[derive(Deserialize)]
+struct Animation {
+    grid: usize,
+    extent: f64,
+    dot_radius: f64,
+    base_light: f64,
+    frames: usize,
+    static_phase: f64,
+}
+#[derive(Deserialize)]
+struct Breathe {
+    min_radius: f64,
+    radius_range: f64,
+    min_light: f64,
+    light_range: f64,
+}
+#[derive(Deserialize)]
+struct Ripple {
+    frequency: f64,
+    cycles: f64,
+    decay: f64,
+    gain: f64,
+}
+#[derive(Deserialize)]
+struct Wave {
+    amplitude: f64,
+    frequency: f64,
+    half_width: f64,
+}
+#[derive(Deserialize)]
+struct Weave {
+    amplitude: f64,
+    frequency: f64,
+    half_width: f64,
+    depth_base: f64,
+    depth_range: f64,
 }
 #[derive(Deserialize)]
 struct DotFont {
@@ -121,8 +163,70 @@ fn orbit_light(u: f64, v: f64, phase: f64) -> f64 {
     light
 }
 
-pub(super) fn orbit(a: &Assets, foreground: Color, phase: f64, active: bool) -> RgbImage {
-    let spec = &definition().orbit;
+fn coverage(distance: f64) -> f64 {
+    let unit = 2. / (definition().animation.grid - 1) as f64;
+    (0.75 - distance / unit).clamp(0., 1.)
+}
+
+fn light(pattern: &str, u: f64, v: f64, phase: f64) -> f64 {
+    let phase = phase.rem_euclid(1.);
+    let radius = u.hypot(v);
+    match pattern {
+        "breathe" => {
+            let spec = &definition().breathe;
+            let pulse = (1. - (TAU * phase).cos()) / 2.;
+            coverage(radius - (spec.min_radius + spec.radius_range * pulse))
+                * (spec.min_light + spec.light_range * pulse)
+        }
+        "ripple" => {
+            let spec = &definition().ripple;
+            ((radius * spec.frequency - TAU * phase * spec.cycles)
+                .sin()
+                .max(0.)
+                .powi(2)
+                * (-radius * spec.decay).exp()
+                * spec.gain)
+                .clamp(0., 1.)
+        }
+        "wave" => {
+            let spec = &definition().wave;
+            coverage(
+                (v - spec.amplitude * (u * spec.frequency - TAU * phase).sin()).abs()
+                    - spec.half_width,
+            )
+        }
+        "weave" => {
+            let spec = &definition().weave;
+            let q = TAU * phase + v * spec.frequency;
+            let x = spec.amplitude * q.sin();
+            (coverage((u - x).abs() - spec.half_width)
+                * (spec.depth_base + spec.depth_range * q.cos()))
+            .max(
+                coverage((u + x).abs() - spec.half_width)
+                    * (spec.depth_base - spec.depth_range * q.cos()),
+            )
+        }
+        "orbit" => orbit_light(u, v, phase),
+        _ => light("breathe", u, v, phase),
+    }
+}
+
+pub(super) fn representative_phase(_pattern: &str) -> f64 {
+    definition().animation.static_phase
+}
+
+pub(super) fn frame_count() -> usize {
+    definition().animation.frames
+}
+
+pub(super) fn pattern(
+    a: &Assets,
+    foreground: Color,
+    pattern: &str,
+    phase: f64,
+    active: bool,
+) -> RgbImage {
+    let spec = &definition().animation;
     let unit = 2. / (spec.grid - 1) as f64;
     let mut c = Canvas::new(64, a);
     for row in 0..spec.grid {
@@ -132,9 +236,23 @@ pub(super) fn orbit(a: &Assets, foreground: Color, phase: f64, active: bool) -> 
             if u.hypot(v) > 1. + unit * 0.5 {
                 continue;
             }
-            let level = if active { orbit_light(u, v, phase) } else { 0. };
-            let color = mix(foreground, 0.13 + level * 0.87, BG);
-            dot(&mut c, 32. + u * 28., 32. + v * 28., 2.048, color);
+            let level = if active {
+                light(pattern, u, v, phase)
+            } else {
+                0.
+            };
+            let color = mix(
+                foreground,
+                spec.base_light + level * (1. - spec.base_light),
+                BG,
+            );
+            dot(
+                &mut c,
+                32. + u * spec.extent,
+                32. + v * spec.extent,
+                spec.dot_radius,
+                color,
+            );
         }
     }
     c.image
@@ -166,6 +284,25 @@ mod tests {
             assert!(
                 (orbit_light(0.5, -0.25, phase) - orbit_light(0.5, -0.25, phase + 1.)).abs() < 1e-9
             );
+        }
+    }
+    #[test]
+    fn all_patterns_are_bounded_seamless_and_move_on_the_same_fixed_lattice() {
+        for pattern in crate::common::DOT_PATTERNS {
+            let mut changed = false;
+            for row in 0..9 {
+                for column in 0..9 {
+                    let (u, v) = (column as f64 * 0.25 - 1., row as f64 * 0.25 - 1.);
+                    for phase in [0., 0.13, 0.25, 0.39, 0.7] {
+                        let value = light(pattern, u, v, phase);
+                        assert!((0. ..=1.).contains(&value), "{pattern}: {value}");
+                        assert!((value - light(pattern, u, v, phase + 1.)).abs() < 1e-9);
+                        assert!((value - light(pattern, u, v, phase - 1.)).abs() < 1e-9);
+                        changed |= (value - light(pattern, u, v, 0.)).abs() > 0.2;
+                    }
+                }
+            }
+            assert!(changed, "{pattern} must animate");
         }
     }
 }

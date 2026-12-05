@@ -225,7 +225,8 @@ fn validate_settings(v: &Value) -> Result<()> {
             "color_mode",
             "custom_color",
             "work_theme",
-            "idle_theme"
+            "idle_theme",
+            "dot_pattern"
         ]
         .contains(&k.as_str())),
         "设置格式无效"
@@ -247,6 +248,10 @@ fn validate_settings(v: &Value) -> Result<()> {
         v["work_theme"] == "classic"
             && ["clock", "system", "sky", "pet"].contains(&string(&v["idle_theme"])),
         "主题无效"
+    );
+    ensure!(
+        common::DOT_PATTERNS.contains(&string(&v["dot_pattern"])),
+        "点阵动画无效"
     );
     let c = string(&v["custom_color"]);
     ensure!(
@@ -447,6 +452,7 @@ pub fn main() -> Result<()> {
         )?,
         "migrate-hooks" => migrate_hooks(&root)?,
         "preview" => worker::preview(&root, args.iter().any(|v| v == "--clock"))?,
+        "preview-themes" => worker::preview_themes(&root)?,
         "restore" => services::stop(&root, "smalltv")?,
         "render-fixture" => {
             ensure!(args.len() == 3, "Fixture 参数无效");
@@ -609,6 +615,29 @@ mod tests {
         let before = read_json(root.path().join("runtime/settings.json"));
         assert!(update(root.path(), &json!({"idle_theme":"typo"})).is_err());
         assert_eq!(read_json(root.path().join("runtime/settings.json")), before);
+    }
+    #[test]
+    fn dot_pattern_updates_preserve_preferences_and_reject_invalid_values() {
+        let root = tempfile::tempdir().unwrap();
+        let mut original = common::settings(root.path());
+        original["brightness"] = json!(73);
+        original["font_size"] = json!(70);
+        original["idle_theme"] = json!("pet");
+        original["show_title"] = json!(false);
+        write_json(root.path().join("runtime/settings.json"), &original).unwrap();
+        for pattern in common::DOT_PATTERNS {
+            let result = update(root.path(), &json!({"dot_pattern":pattern})).unwrap();
+            let mut expected = original.clone();
+            expected["dot_pattern"] = json!(pattern);
+            assert_eq!(result["settings"], expected);
+            for invalid in [json!("spin"), json!(""), json!(null), json!(true)] {
+                assert!(update(root.path(), &json!({"dot_pattern":invalid})).is_err());
+                assert_eq!(
+                    read_json(root.path().join("runtime/settings.json")),
+                    expected
+                );
+            }
+        }
     }
     #[test]
     fn metadata_is_not_live_activity() {

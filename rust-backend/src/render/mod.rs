@@ -56,8 +56,8 @@ struct GlyphCache {
 }
 #[derive(Default)]
 struct DotCache {
-    items: HashMap<(Color, u8), RgbImage>,
-    order: VecDeque<(Color, u8)>,
+    items: HashMap<(&'static str, Color, u8), RgbImage>,
+    order: VecDeque<(&'static str, Color, u8)>,
 }
 struct Assets {
     root: PathBuf,
@@ -1088,19 +1088,23 @@ impl TitlePager {
         }
     }
 }
-fn dot_orbit(a: &Assets, foreground: Color, phase: f64) -> RgbImage {
-    // Thirty-six reusable sprites span the existing 2.88-second rotation. The
-    // dot geometry is built once, then each frame copies only 12 KB.
-    let step = (phase.rem_euclid(1.) * 36.).floor().clamp(0., 35.) as u8;
-    let key = (foreground, step);
+fn dot_sprite(a: &Assets, foreground: Color, pattern: &str, phase: f64) -> RgbImage {
+    // Each pattern shares the native display's existing 36-frame cadence.
+    // Pattern/color/phase all belong in the bounded, 12 KB-per-sprite cache.
+    let pattern = crate::common::dot_pattern(pattern);
+    let frames = dots::frame_count() as f64;
+    let step = (phase.rem_euclid(1.) * frames)
+        .floor()
+        .clamp(0., frames - 1.) as u8;
+    let key = (pattern, foreground, step);
     if let Some(image) = a.dots.lock().unwrap().items.get(&key) {
         return image.clone();
     }
-    let phase = step as f64 / 36.;
-    let image = dots::orbit(a, foreground, phase, true);
+    let phase = step as f64 / frames;
+    let image = dots::pattern(a, foreground, pattern, phase, true);
     let mut cache = a.dots.lock().unwrap();
     if !cache.items.contains_key(&key) {
-        while cache.items.len() >= 128 {
+        while cache.items.len() >= 256 {
             if let Some(old) = cache.order.pop_front() {
                 cache.items.remove(&old);
             } else {
@@ -1111,6 +1115,16 @@ fn dot_orbit(a: &Assets, foreground: Color, phase: f64) -> RgbImage {
         cache.items.insert(key, image.clone());
     }
     image
+}
+
+fn dot_animation(a: &Assets, foreground: Color, settings: &Value, phase: f64) -> RgbImage {
+    let pattern = crate::common::dot_pattern(string(&settings["dot_pattern"]));
+    let phase = if enabled(settings, "animation") {
+        phase
+    } else {
+        dots::representative_phase(pattern)
+    };
+    dot_sprite(a, foreground, pattern, phase)
 }
 
 fn classic<'a>(
@@ -1213,7 +1227,12 @@ fn classic<'a>(
         top += b.height() as f64 + 4.;
     }
     if state == "working" {
-        image::imageops::overlay(&mut c.image, &dot_orbit(a, fg, phase), 152, 104);
+        image::imageops::overlay(
+            &mut c.image,
+            &dot_animation(a, fg, settings, phase),
+            152,
+            104,
+        );
     }
     if let Some(progress) = progress {
         c.fit(&progress, 12., 165., 15, fg, false, 132.);
@@ -1325,7 +1344,7 @@ pub fn render_small(
                 string(&page["state"])
             ),
             c,
-            json!({"source":page["source"],"session_id":page["session_id"],"state":page["state"],"title":title(page),"task_index":index,"task_count":pages.len(),"title_page":title_page,"theme":"classic",
+            json!({"source":page["source"],"session_id":page["session_id"],"state":page["state"],"title":title(page),"task_index":index,"task_count":pages.len(),"title_page":title_page,"theme":"classic","dot_pattern":crate::common::dot_pattern(string(&settings["dot_pattern"])),
                 "detail":page["detail"],"detail_kind":page["detail_kind"],"detail_id":page["detail_id"],"progress":page["progress"],
                 "detail_page":page["detail_page"].as_u64().unwrap_or(0),"detail_key":detail_key(page),
                 "text_key":page["_text_reveal"]["key"],"text_complete":page["_text_reveal"]["complete"] != false,
@@ -1512,9 +1531,15 @@ fn dashboard(a: &Assets, view: &Value, settings: &Value, elapsed: f64, phase: f6
         .map(|p| foreground(string(&p["source"]), settings))
         .unwrap_or(MUTED);
     let tile = if working > 0 {
-        dot_orbit(a, color, phase)
+        dot_animation(a, color, settings, phase)
     } else {
-        dots::orbit(a, color, 0., false)
+        dots::pattern(
+            a,
+            color,
+            crate::common::dot_pattern(string(&settings["dot_pattern"])),
+            0.,
+            false,
+        )
     };
     image::imageops::overlay(&mut c.image, &tile, 32, 32);
     let mut sources = vec![];
@@ -1533,7 +1558,7 @@ fn dashboard(a: &Assets, view: &Value, settings: &Value, elapsed: f64, phase: f6
     panels.push(panel(
         "activity:dots",
         c,
-        json!({"theme":"dots","working":working,"needs_you":need}),
+        json!({"theme":"dots","dot_pattern":crate::common::dot_pattern(string(&settings["dot_pattern"])),"working":working,"needs_you":need}),
     ));
     let now = when(view);
     let mut c = Canvas::new(128, a);
@@ -1722,7 +1747,12 @@ fn dashboard_task<'a>(
         );
     }
     if state == "working" {
-        let tile = resize(&dot_orbit(a, fg, phase), 30, 30, FilterType::Lanczos3);
+        let tile = resize(
+            &dot_animation(a, fg, settings, phase),
+            30,
+            30,
+            FilterType::Lanczos3,
+        );
         image::imageops::overlay(&mut c.image, &tile, 88, 58);
     }
     let titles = title_lines(a, title(page), 12, 114., false);
@@ -1987,20 +2017,25 @@ mod tests {
     #[test]
     fn dot_sprites_repeat_by_phase_and_remain_bounded() {
         let a = assets(&root()).unwrap();
-        let first = dot_orbit(&a, PURPLE, 0.01);
-        assert_eq!(first, dot_orbit(&a, PURPLE, 0.02));
-        assert_eq!(first, dot_orbit(&a, PURPLE, 1.01));
-        assert_eq!(first, dot_orbit(&a, PURPLE, -0.99));
-        assert_ne!(first, dot_orbit(&a, PURPLE, 1. / 36. + 0.01));
-        assert_ne!(first, dot_orbit(&a, ORANGE, 0.01));
-        let mut detached = dot_orbit(&a, PURPLE, 0.01);
+        let first = dot_sprite(&a, PURPLE, "orbit", 0.01);
+        assert_eq!(first, dot_sprite(&a, PURPLE, "orbit", 0.02));
+        assert_eq!(first, dot_sprite(&a, PURPLE, "orbit", 1.01));
+        assert_eq!(first, dot_sprite(&a, PURPLE, "orbit", -0.99));
+        assert_ne!(first, dot_sprite(&a, PURPLE, "orbit", 1. / 36. + 0.01));
+        assert_ne!(first, dot_sprite(&a, ORANGE, "orbit", 0.01));
+        for pattern in ["breathe", "ripple", "wave", "weave"] {
+            assert_ne!(first, dot_sprite(&a, PURPLE, pattern, 0.01));
+        }
+        let mut detached = dot_sprite(&a, PURPLE, "orbit", 0.01);
         detached.put_pixel(0, 0, Rgb(WHITE));
-        assert_eq!(first, dot_orbit(&a, PURPLE, 0.01));
-        for value in 0..140u8 {
-            let _ = dot_orbit(&a, [value, 80, 120], 0.);
+        assert_eq!(first, dot_sprite(&a, PURPLE, "orbit", 0.01));
+        for pattern in crate::common::DOT_PATTERNS {
+            for value in 0..60u8 {
+                let _ = dot_sprite(&a, [value, 80, 120], pattern, 0.);
+            }
         }
         let cache = a.dots.lock().unwrap();
-        assert!(cache.items.len() <= 128);
+        assert!(cache.items.len() <= 256);
         assert_eq!(cache.order.len(), cache.items.len());
         assert!(
             cache
@@ -2008,8 +2043,86 @@ mod tests {
                 .values()
                 .map(|image| image.as_raw().len())
                 .sum::<usize>()
-                <= 128 * 64 * 64 * 3
+                <= 256 * 64 * 64 * 3
         );
+    }
+    #[test]
+    fn selected_pattern_changes_only_work_dot_slots_and_freezes_when_disabled() {
+        let root = root();
+        let mut v = view();
+        v["work_layout"] = json!("dashboard");
+        v["pages"][0]["progress"] = json!({"completed":2,"total":5});
+        let mut seen_small = vec![];
+        let mut seen_gate = vec![];
+        for pattern in crate::common::DOT_PATTERNS {
+            let s = json!({"dot_pattern":pattern,"animation":false});
+            let small = render_small(&root, &v, &s, 0., 0.).unwrap();
+            assert_eq!(
+                small.image,
+                render_small(&root, &v, &s, 0., 0.7).unwrap().image
+            );
+            assert_eq!(small.meta["progress"], v["pages"][0]["progress"]);
+            assert_eq!(small.meta["dot_pattern"], pattern);
+            let gate = render_gate(&root, &v, &s, 0., 0.).unwrap();
+            assert_eq!(
+                gate[1].image,
+                render_gate(&root, &v, &s, 0., 0.7).unwrap()[1].image
+            );
+            assert!(
+                !seen_small.contains(&small.image),
+                "distinct {pattern} preview"
+            );
+            assert!(
+                !seen_gate.contains(&gate[1].image),
+                "distinct {pattern} activity tile"
+            );
+            for previous in &seen_small {
+                for (x, y, pixel) in small.image.enumerate_pixels() {
+                    if !(152..216).contains(&x) || !(104..168).contains(&y) {
+                        assert_eq!(pixel, previous.get_pixel(x, y));
+                    }
+                }
+            }
+            seen_small.push(small.image);
+            seen_gate.push(gate[1].image.clone());
+            let animated = json!({"dot_pattern":pattern,"animation":true});
+            assert_eq!(
+                seen_small.last().unwrap(),
+                &render_small(&root, &v, &animated, 0., 0.25).unwrap().image
+            );
+        }
+        v["pages"][0]["state"] = json!("approval");
+        let first = render_small(&root, &v, &json!({"dot_pattern":"breathe"}), 0., 0.).unwrap();
+        for pattern in crate::common::DOT_PATTERNS {
+            assert_eq!(
+                first.image,
+                render_small(&root, &v, &json!({"dot_pattern":pattern}), 0., 0.7)
+                    .unwrap()
+                    .image
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn export_dot_pattern_review() {
+        let root = root();
+        let a = assets(&root).unwrap();
+        let out = Path::new("/tmp/agent-screen-dot-pattern-review");
+        std::fs::create_dir_all(out).unwrap();
+        for pattern in crate::common::DOT_PATTERNS {
+            for frame in 0..36 {
+                dot_sprite(&a, PURPLE, pattern, frame as f64 / 36.)
+                    .save(out.join(format!("{pattern}-{frame:02}.png")))
+                    .unwrap();
+            }
+            let settings = json!({"dot_pattern":pattern,"animation":false});
+            render_small(&root, &view(), &settings, 0., 0.)
+                .unwrap()
+                .image
+                .save(out.join(format!("classic-{pattern}.png")))
+                .unwrap();
+        }
     }
     #[test]
     fn ribbon_keeps_unoccupied_screens_and_only_first_icon() {

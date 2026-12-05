@@ -14,7 +14,9 @@
 | macOS App | 预览、显示设置、来源接入、设备启停和登录自启 |
 | 墨水屏 | 尚未适配；可复用状态采集，自行实现布局与设备刷新 |
 
-工作页保留文字状态与点阵动效，待机可选点阵时钟、系统状态、天空或宠物。
+工作页保留文字状态，点阵动效可选呼吸、涟漪、波浪、交织或轨道，默认呼吸。待机可选点阵时钟、系统状态、天空或宠物。
+
+![五种循环点阵动画](docs/images/dot-loops.gif)
 
 正在等待用户的审批或问题会固定显示。统计来自实际观察到的会话事件，不用动画推断完成百分比。主机真正休眠时暂停采集和投送。
 
@@ -79,6 +81,6 @@ Rust 的 HTTP 传输测试仅使用本机回环端口，需要运行环境允许
 
 ## 许可与数据
 
-项目原创代码使用 [MIT License](LICENSE)。点阵 Orbit 动画与 5×7 数字移植自 [Dots Engine](https://dotsengine.dev/)，适用 [MIT + Commons Clause](licenses/LICENSE-DotsEngine.txt)。第三方部分继续使用各自许可：天文算法见 [SunCalc BSD-2-Clause](licenses/suncalc-BSD-2-Clause.txt)，字体见 [MiSans 许可说明](fonts/README.md)，图标来源及品牌权利见 [icons/README.md](icons/README.md)。项目许可不授予这些字体、图标或商标的额外权利。
+项目原创代码使用 [MIT License](LICENSE)。五种点阵动画与 5×7 数字改编自 [Dots Engine](https://dotsengine.dev/)，适用 [MIT + Commons Clause](licenses/LICENSE-DotsEngine.txt)。第三方部分继续使用各自许可：天文算法见 [SunCalc BSD-2-Clause](licenses/suncalc-BSD-2-Clause.txt)，字体见 [MiSans 许可说明](fonts/README.md)，图标来源及品牌权利见 [icons/README.md](icons/README.md)。项目许可不授予这些字体、图标或商标的额外权利。
 
 仓库不包含设备密钥、Wi-Fi 配置、会话记录、运行状态、个人照片或桌宠素材。`runtime`、`previews`、固件本地凭据与构建产物已忽略；本地采集得到的 JSON 仍可能包含私人任务标题，分享前请自行脱敏。

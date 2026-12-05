@@ -6,7 +6,8 @@ import math
 import re
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFont
 from identities import canonical_source, identity
-from dot_matrix import orbit_tile
+from dot_matrix import animation_tile, specification, static_phase
+from settings import DOT_PATTERNS
 
 STATE_WORDS = {
     "working": ("on", "it."),
@@ -24,6 +25,7 @@ DEFAULT_SETTINGS = {
     "font_size": 76,
     "show_title": True,
     "animation": True,
+    "dot_pattern": "breathe",
     "color_mode": "agent",
     "custom_color": "#FFFFFF",
 }
@@ -87,6 +89,10 @@ def _settings(settings):
     for key in ("show_title", "animation"):
         if isinstance(supplied.get(key), bool):
             options[key] = supplied[key]
+    pattern = supplied.get("dot_pattern", options["dot_pattern"])
+    if pattern not in DOT_PATTERNS:
+        raise ValueError("点阵动画无效")
+    options["dot_pattern"] = pattern
     if supplied.get("color_mode") in ("agent", "custom"):
         options["color_mode"] = supplied["color_mode"]
     color = supplied.get("custom_color")
@@ -116,12 +122,12 @@ def _phrase_layout(words, requested_size):
     return face, positions
 
 
-def _dot_tile(foreground, frame=0):
-    return orbit_tile(foreground, (frame % 12) / 12)
+def _dot_tile(foreground, frame=0, pattern="breathe"):
+    return animation_tile(foreground, (frame % 12) / 12, pattern=pattern)
 
 
-def _draw_activity(image, foreground, frame=0):
-    tile = _dot_tile(foreground, frame)
+def _draw_activity(image, foreground, pattern="breathe"):
+    tile = animation_tile(foreground, static_phase(), pattern=pattern)
     image.paste(tile, (152, 104))
 
 
@@ -196,9 +202,9 @@ def _dot_palette(foreground):
     return palette
 
 
-def _animated_dots(image, foreground, phase):
+def _animated_dots(image, foreground, phase, pattern="breathe"):
     animated = image.copy()
-    tile = _dot_tile(foreground, phase).quantize(
+    tile = _dot_tile(foreground, phase, pattern).quantize(
         palette=_dot_palette(foreground), dither=Image.Dither.NONE).convert("RGB")
     animated.paste(tile, (152, 104))
     return animated
@@ -230,9 +236,12 @@ def render(screen, path, settings=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix.lower() == ".gif" and state == "working" and options["animation"]:
         # The stock GIF player needs enough time to decode and draw each frame.
-        # Keep the same turn speed while leaving room for its rendering loop.
-        for count, duration in ((36, 80), (24, 120)):
-            frames = [_quantized(_animated_dots(img, foreground, frame * 12 / count), palette, foreground)
+        # Keep each pattern's shared period while leaving room for decoding.
+        config = specification()["animation"]
+        period_ms = round(config["period_seconds"] * 1000)
+        for count in (config["frames"], 24):
+            duration = round(period_ms / count)
+            frames = [_quantized(_animated_dots(img, foreground, frame * 12 / count, options["dot_pattern"]), palette, foreground)
                       for frame in range(count)]
             output = io.BytesIO()
             # Explicit global palette avoids repeating a color table for every
@@ -247,7 +256,7 @@ def render(screen, path, settings=None):
             raise ValueError("Animated status exceeds the display's 50 KB limit")
     else:
         if state == "working":
-            _draw_activity(img, foreground)
+            _draw_activity(img, foreground, pattern=options["dot_pattern"])
         if path.suffix.lower() == ".gif":
             _quantized(img, palette, foreground).save(path, format="GIF")
         else:

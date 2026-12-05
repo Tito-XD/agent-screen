@@ -80,7 +80,7 @@ pub fn string(value: &Value) -> &str {
 
 pub fn settings(root: &Path) -> Value {
     let mut settings = json!({"font_size":76,"brightness":191,"show_title":true,"animation":true,
-        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock"});
+        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock","dot_pattern":"breathe"});
     if let Some(values) = read_json(root.join("runtime/settings.json")).as_object() {
         for (key, value) in values {
             settings[key] = value.clone();
@@ -88,7 +88,20 @@ pub fn settings(root: &Path) -> Value {
     }
     settings["work_theme"] = serde_json::json!(theme_name(string(&settings["work_theme"]), true));
     settings["idle_theme"] = serde_json::json!(theme_name(string(&settings["idle_theme"]), false));
+    settings["dot_pattern"] = json!(dot_pattern(string(&settings["dot_pattern"])));
     settings
+}
+
+pub const DOT_PATTERNS: [&str; 5] = ["breathe", "ripple", "wave", "weave", "orbit"];
+
+/// Reading old or externally edited settings is safe; control updates still
+/// validate the requested ID before saving it.
+pub fn dot_pattern(value: &str) -> &'static str {
+    DOT_PATTERNS
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == value)
+        .unwrap_or("breathe")
 }
 
 /// Normalize only known retired IDs before validating a settings update.
@@ -145,11 +158,33 @@ mod tests {
             assert_eq!(loaded["idle_theme"], "clock");
             assert_eq!(loaded["brightness"], 73);
             assert_eq!(loaded["show_title"], false);
+            assert_eq!(loaded["dot_pattern"], "breathe");
             assert_eq!(read_json(&path), original);
         }
         for idle in ["clock", "system", "sky", "pet"] {
             write_json(&path, &json!({"idle_theme":idle})).unwrap();
             assert_eq!(settings(root.path())["idle_theme"], idle);
+        }
+    }
+    #[test]
+    fn dot_settings_keep_supported_patterns_and_default_older_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("runtime/settings.json");
+        for pattern in DOT_PATTERNS {
+            write_json(
+                &path,
+                &json!({"dot_pattern":pattern,"brightness":73,"animation":false}),
+            )
+            .unwrap();
+            let loaded = settings(root.path());
+            assert_eq!(loaded["dot_pattern"], pattern);
+            assert_eq!(loaded["brightness"], 73);
+            assert_eq!(loaded["animation"], false);
+        }
+        for value in [json!(null), json!("unknown"), json!(7)] {
+            write_json(&path, &json!({"dot_pattern":value})).unwrap();
+            assert_eq!(settings(root.path())["dot_pattern"], "breathe");
+            assert_eq!(read_json(&path)["dot_pattern"], value);
         }
     }
 }

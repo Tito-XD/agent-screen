@@ -14,7 +14,7 @@ from PIL import Image, ImageColor, ImageDraw
 from identities import canonical_source, identity
 from render import BACKGROUND, FIRST_LINE, ICON_DIR, STATE_WORDS, _dot_tile, font
 from themes import SCENES, GREEN, GRID, MUTED, ORANGE, PURPLE
-from dot_matrix import draw_text as draw_dot_text, orbit_tile
+from dot_matrix import draw_text as draw_dot_text, animation_tile, static_phase
 
 SIZE = 128
 PADDING = 7
@@ -155,8 +155,8 @@ def _task(view, settings, elapsed):
     for index, word in enumerate(words):
         _text(image, word, (7, 32 + index * 33), size, FIRST_LINE if index == 0 else foreground, weight="bold")
     if state == "working":
-        phase = _phase(view, elapsed, settings.get("animation", True))
-        tile = _dot_tile(foreground, phase * 12).resize((30, 30), Image.Resampling.LANCZOS)
+        phase = _phase(view, elapsed, True) if settings.get("animation", True) else static_phase()
+        tile = _dot_tile(foreground, phase * 12, settings.get("dot_pattern", "breathe")).resize((30, 30), Image.Resampling.LANCZOS)
         image.paste(tile, (88, 58))
     title = str(page.get("title") or page.get("project") or "")
     title_pages = _title_pages(title)
@@ -182,7 +182,7 @@ def _scene(view, name, elapsed, animated):
     return SCENES[name](snapshot, phase).convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
-def _activity(view, elapsed, animated):
+def _activity(view, settings, elapsed, animated):
     image = _blank()
     pages = [page for page in view.get("pages", []) if isinstance(page, dict)]
     if view.get("mode") == "offline":
@@ -194,7 +194,9 @@ def _activity(view, elapsed, animated):
     _text(image, "{} 工作中".format(working), (7, 6), 12)
     if needs:
         _right(image, "{} !".format(needs), 6, 12, ORANGE)
-    tile = orbit_tile(color, _phase(view, elapsed, animated), size=76, active=working > 0)
+    phase = _phase(view, elapsed, True) if animated else static_phase()
+    tile = animation_tile(color, phase, size=76, active=working > 0,
+                          pattern=settings.get("dot_pattern", "breathe"))
     image.paste(tile, (26, 24))
     sources = list(dict.fromkeys(str(page.get("source", "")) for page in active if page.get("source")))[:6]
     for index, source in enumerate(sources):
@@ -288,7 +290,7 @@ def render_panels(view, settings, elapsed=0):
     elapsed = max(0, _number(elapsed))
     animated = settings.get("animation", True) is not False and view.get("mode") != "away"
     activity_view = dict(view, pages=[]) if view.get("mode") == "offline" else view
-    return [_task(view, settings, elapsed), _activity(activity_view, elapsed, animated),
+    return [_task(view, settings, elapsed), _activity(activity_view, settings, elapsed, animated),
             _clock(view), _sky(view, elapsed, animated), _ambient(view, elapsed, animated)]
 
 

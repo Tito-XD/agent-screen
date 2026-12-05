@@ -243,6 +243,7 @@ fn signatures(
         s["custom_color"],
         s["show_title"]
     ]);
+    let dot_pattern = common::dot_pattern(string(&s["dot_pattern"]));
     let minute = (number(&v["now"], now()) / 60.) as u64;
     let weather = &v["weather"];
     let metrics = json!([
@@ -252,13 +253,14 @@ fn signatures(
     let mut keys = vec![
         hash(&json!([
             shared,
+            dot_pattern,
             pages,
             mins,
             (elapsed / 12.) as u64,
             v["summary"],
             v["holding_request"]
         ])),
-        hash(&json!([shared, pages, stats])),
+        hash(&json!([shared, dot_pattern, pages, stats])),
         hash(&json!(["agents", minute])),
         hash(&json!([
             "agents",
@@ -884,7 +886,8 @@ pub fn render_settings(s: &Value) -> Value {
             json!("")
         },
         s["work_theme"],
-        s["idle_theme"]
+        s["idle_theme"],
+        common::dot_pattern(string(&s["dot_pattern"]))
     ])
 }
 /// Shared with control's ACK check; independent of the currently visible page
@@ -1543,6 +1546,7 @@ pub fn run(root: &Path, id: &str) -> Result<()> {
     result
 }
 pub fn preview(root: &Path, clock: bool) -> Result<Value> {
+    preview_themes(root)?;
     let mut collector = Collector::new(root);
     let mut v = view(root, &mut collector)?;
     let s = common::settings(root);
@@ -1560,9 +1564,74 @@ pub fn preview(root: &Path, clock: bool) -> Result<Value> {
         json!({"preview":root.join("runtime/times-gate/preview/strip.png"),"panels":p.iter().map(|p|&p.name).collect::<Vec<_>>()}),
     )
 }
+
+/// Settings thumbnails use a fixed example card, never live session titles or
+/// invented progress/statistics. This command needs no collector or device.
+pub fn preview_themes(root: &Path) -> Result<Value> {
+    let mut settings = common::settings(root);
+    settings["animation"] = json!(false);
+    let view = json!({
+        "mode":"work", "work_theme":"classic", "source_fresh":true,
+        "now":1794137640.0,
+        "pages":[{"source":"codex","state":"working","session_id":"preview","title":"Agent Screen"}]
+    });
+    let mut paths = vec![];
+    for pattern in common::DOT_PATTERNS {
+        settings["dot_pattern"] = json!(pattern);
+        let image = render::render_small(root, &view, &settings, 0., 0.)?.image;
+        let path = root.join(format!("previews/themes/classic-{pattern}.png"));
+        png(&path, &image)?;
+        if pattern == "breathe" {
+            png(&root.join("previews/themes/classic.png"), &image)?;
+        }
+        paths.push(path);
+    }
+    settings["idle_theme"] = json!("clock");
+    let idle = json!({"mode":"idle","now":1794137640.0,"timezone":"Asia/Shanghai"});
+    let clock = render::render_small(root, &idle, &settings, 0., 0.)?.image;
+    let path = root.join("previews/themes/clock.png");
+    png(&path, &clock)?;
+    paths.push(path);
+    Ok(json!({"ok":true,"previews":paths}))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn theme_previews_replace_legacy_clock_without_changing_settings_or_pet() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(source.join("fonts"), root.path().join("fonts")).unwrap();
+        let settings = json!({"brightness":73,"font_size":70,"idle_theme":"pet","dot_pattern":"weave","animation":true});
+        write_json(root.path().join("runtime/settings.json"), &settings).unwrap();
+        let dir = root.path().join("previews/themes");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("clock.png"), b"old preview").unwrap();
+        fs::write(dir.join("pet.png"), b"preserved pet preview").unwrap();
+        let result = preview_themes(root.path()).unwrap();
+        let paths = result["previews"].as_array().unwrap();
+        assert_eq!(paths.len(), 6);
+        assert!(paths
+            .iter()
+            .any(|value| string(value).ends_with("/clock.png")));
+        for path in paths {
+            let image = image::open(string(path)).unwrap().to_rgb8();
+            assert_eq!(image.dimensions(), (240, 240));
+            assert!(image.pixels().any(|pixel| pixel != image.get_pixel(0, 0)));
+        }
+        assert_eq!(
+            fs::read(dir.join("classic.png")).unwrap(),
+            fs::read(dir.join("classic-breathe.png")).unwrap()
+        );
+        assert_eq!(
+            fs::read(dir.join("pet.png")).unwrap(),
+            b"preserved pet preview"
+        );
+        assert_eq!(
+            read_json(root.path().join("runtime/settings.json")),
+            settings
+        );
+    }
     fn small_done_fixture(stamp: Value) -> Value {
         json!({"mode":"work","has_active":false,"source_fresh":true,
             "pages":[{"state":"done","source":"codex","session_id":"a"}],
@@ -1778,6 +1847,24 @@ mod tests {
         view["pages"][0]["progress"]["completed"] = json!(2);
         assert_ne!(small, small_signature(&view, &settings));
         assert_ne!(gate, signatures(root, &view, &settings, 0.).unwrap());
+    }
+    #[test]
+    fn pattern_choice_refreshes_work_displays_but_keeps_clock_weather_and_metrics() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut settings = common::settings(Path::new("/nonexistent"));
+        let view = json!({"now":1794628800.,"mode":"work","work_theme":"classic","work_layout":"dashboard","source_fresh":true,
+            "pages":[{"source":"codex","session_id":"a","state":"working","title":"Example"}]});
+        assert!(!policy(&view).clock);
+        let before_small = small_signature(&view, &settings);
+        let before_gate = signatures(root, &view, &settings, 0.).unwrap().0;
+        settings["dot_pattern"] = json!("weave");
+        let after_gate = signatures(root, &view, &settings, 0.).unwrap().0;
+        assert_ne!(before_small, small_signature(&view, &settings));
+        assert_ne!(before_gate[0], after_gate[0]);
+        assert_ne!(before_gate[1], after_gate[1]);
+        assert_eq!(before_gate[2..], after_gate[2..]);
+        settings.as_object_mut().unwrap().remove("dot_pattern");
+        assert_eq!(before_small, small_signature(&view, &settings));
     }
     #[test]
     fn gate_timer_and_progress_invalidate_only_their_own_lcd() {

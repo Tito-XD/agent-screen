@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import GifImagePlugin, Image, ImageChops, ImageColor, ImageDraw
 
 from identities import identity
+from dot_matrix import specification
 from render import BACKGROUND, FIRST_LINE, _animated_dots, _dot_palette, _settings, render
 
 
@@ -19,8 +20,8 @@ DOT_GRAY = "#505452"
 HOLD_FRAME_MS = 250
 BLEND_WIDTH = 48
 NATIVE_HOLD_MS = 30000
-NATIVE_FRAME_MS = 80
-NATIVE_DOT_FRAMES = 36
+NATIVE_DOT_FRAMES = specification()["animation"]["frames"]
+NATIVE_FRAME_MS = round(specification()["animation"]["period_seconds"] * 1000 / NATIVE_DOT_FRAMES)
 NATIVE_WIPE_STEPS = 4
 NATIVE_BLEND_WIDTH = 16
 _COMMENT = b"agent-screen-carousel:"
@@ -181,7 +182,7 @@ def _native_encode(pages, screens, foregrounds, options):
     tiles = {}
     blank = Image.new("RGB", (240, 240), BACKGROUND)
     for color in active_colors:
-        tiles[color] = [_quantize(_animated_dots(blank, color, phase * 12 / NATIVE_DOT_FRAMES)
+        tiles[color] = [_quantize(_animated_dots(blank, color, phase * 12 / NATIVE_DOT_FRAMES, options["dot_pattern"])
                                   .crop((152, 104, 216, 168)), palette, fixed)
                         for phase in range(NATIVE_DOT_FRAMES)]
 
@@ -223,6 +224,7 @@ def _native_encode(pages, screens, foregrounds, options):
             "transition_ms": NATIVE_WIPE_STEPS * NATIVE_FRAME_MS,
             "transition_frames": NATIVE_WIPE_STEPS, "colors": 255,
             "effect": "native_soft_horizontal_wipe", "dot_animated": any(animated),
+            "dot_pattern": options["dot_pattern"],
             "animated_pages": animated, "dot_cycle_ms": NATIVE_DOT_FRAMES * NATIVE_FRAME_MS,
             "keyframes": "full_screen", "hold_frame_ms": NATIVE_FRAME_MS if any(animated) else HOLD_FRAME_MS}
     output = io.BytesIO()
@@ -315,7 +317,7 @@ def render_carousel(screens, path, settings=None, max_bytes=MAX_BYTES):
         encoded_pages = [_quantize(page, palette, fixed) for page in pages]
         info = {"pages": len(pages), "hold_ms": HOLD_MS, "transition_ms": WIPE_MS,
                 "transition_frames": steps, "colors": max(colors, len(fixed)),
-                "effect": effect, "dot_animated": False,
+                "effect": effect, "dot_animated": False, "dot_pattern": options["dot_pattern"],
                 "keyframes": "full_screen", "hold_frame_ms": HOLD_FRAME_MS}
         data = _encode(pages, encoded_pages, palette, fixed, steps, info)
         smallest = len(data) if smallest is None else min(smallest, len(data))

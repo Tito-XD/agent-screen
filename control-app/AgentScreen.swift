@@ -9,6 +9,7 @@ private struct DisplaySettings: Codable {
     var color_mode = "agent"
     var custom_color = "#FFFFFF"
     var work_theme = "classic"
+    var dot_pattern = "breathe"
     var idle_theme = "clock"
 }
 
@@ -303,8 +304,10 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let animationToggle = NSButton(checkboxWithTitle: "点阵动画", target: nil, action: nil)
     private let colorMode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let colorWell = NSColorWell(frame: .zero)
+    private let dotPattern = NSPopUpButton(frame: .zero, pullsDown: false)
     private let idleTheme = NSPopUpButton(frame: .zero, pullsDown: false)
     private let petPicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let dotPatternValues = ["breathe", "ripple", "wave", "weave", "orbit"]
     private let idleThemeValues = ["clock", "system", "sky", "pet"]
     private let weatherToggle = NSButton(checkboxWithTitle: "天气反馈", target: nil, action: nil)
     private let weatherCityLabel = NSTextField(labelWithString: "武汉")
@@ -843,6 +846,10 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let weather = makeWeatherCard()
         let divider = separator()
         content.addArrangedSubview(controls)
+        dotPattern.addItems(withTitles: ["呼吸", "涟漪", "波浪", "交织", "轨道"])
+        dotPattern.target = self
+        dotPattern.action = #selector(settingsChanged(_:))
+        dotPattern.setAccessibilityLabel("工作点阵动效")
         idleTheme.addItems(withTitles: ["点阵时钟", "系统状态", "天空", "宠物"])
         idleTheme.target = self
         idleTheme.action = #selector(settingsChanged(_:))
@@ -851,7 +858,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         petPicker.action = #selector(selectPet)
         petPicker.setAccessibilityLabel("桌宠")
         petPicker.isHidden = true
-        let work = themeCard("工作时", image: workThumbnail, placeholder: workPlaceholder)
+        let work = themeCard("工作时", menu: dotPattern, image: workThumbnail, placeholder: workPlaceholder)
         let idle = themeCard("待机时", menu: idleTheme, image: idleThumbnail, placeholder: idlePlaceholder,
                              selection: petPicker)
         let themes = horizontal([work, idle], spacing: 18)
@@ -1621,8 +1628,10 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func updateThemePreviews() {
         let root = backend.script.deletingLastPathComponent().appendingPathComponent("previews/themes")
-        workThumbnail.image = NSImage(contentsOf: root.appendingPathComponent("classic.png"))
-        workThumbnail.setAccessibilityLabel("工作状态预览")
+        let pattern = dotPatternValues[max(0, min(dotPatternValues.count - 1, dotPattern.indexOfSelectedItem))]
+        workThumbnail.image = NSImage(contentsOf: root.appendingPathComponent("classic-\(pattern).png"))
+            ?? NSImage(contentsOf: root.appendingPathComponent("classic.png"))
+        workThumbnail.setAccessibilityLabel((dotPattern.titleOfSelectedItem ?? "呼吸") + "动效预览")
         workPlaceholder.isHidden = workThumbnail.image != nil
 
         let index = max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))
@@ -1738,6 +1747,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         value.custom_color = String(format: "#%02X%02X%02X", Int((color.redComponent * 255).rounded()),
                                     Int((color.greenComponent * 255).rounded()), Int((color.blueComponent * 255).rounded()))
         value.work_theme = "classic"
+        value.dot_pattern = dotPatternValues[max(0, min(dotPatternValues.count - 1, dotPattern.indexOfSelectedItem))]
         value.idle_theme = idleThemeValues[max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))]
         return value
     }
@@ -1750,6 +1760,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         titleToggle.state = value["show_title"] as? Bool == false ? .off : .on
         animationToggle.state = value["animation"] as? Bool == false ? .off : .on
         colorMode.selectItem(at: value["color_mode"] as? String == "custom" ? 1 : 0)
+        dotPattern.selectItem(at: dotPatternValues.firstIndex(of: value["dot_pattern"] as? String ?? "breathe") ?? 0)
         idleTheme.selectItem(at: idleThemeValues.firstIndex(of: value["idle_theme"] as? String ?? "clock") ?? 0)
         if let hex = value["custom_color"] as? String, hex.count == 7,
            let number = UInt32(hex.dropFirst(), radix: 16) {
@@ -1792,7 +1803,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateGrokControls()
         applyButton.isHidden = navigation.selectedSegment != 1 && !dirty
         dirtyLabel.stringValue = dirty ? "未应用更改" : ""
-        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, idleTheme] {
+        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, dotPattern, idleTheme] {
             control.isEnabled = hasStatus && hasSettings
         }
         updateControlLabels()

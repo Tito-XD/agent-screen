@@ -6,8 +6,9 @@ import re
 ROOT = Path(__file__).resolve().parent
 SETTINGS_PATH = ROOT / "runtime" / "settings.json"
 DEFAULTS = {"font_size": 76, "brightness": 191, "show_title": True,
-            "animation": True, "color_mode": "agent", "custom_color": "#FFFFFF",
+            "animation": True, "dot_pattern": "breathe", "color_mode": "agent", "custom_color": "#FFFFFF",
             "work_theme": "classic", "idle_theme": "clock"}
+DOT_PATTERNS = ("breathe", "ripple", "wave", "weave", "orbit")
 WORK_THEMES = ("classic",)
 IDLE_THEMES = ("clock", "system", "sky", "pet")
 RETIRED_WORK_THEMES = ("fireflies", "weather", "sand", "pushbox")
@@ -26,6 +27,8 @@ def validate(values):
     for key in ("show_title", "animation"):
         if type(result[key]) is not bool:
             raise ValueError(key + " 必须是开关值")
+    if result["dot_pattern"] not in DOT_PATTERNS:
+        raise ValueError("点阵动画无效")
     if result["color_mode"] not in ("agent", "custom"):
         raise ValueError("颜色模式无效")
     # Migrate retired themes without resetting the user's other preferences.
@@ -44,7 +47,12 @@ def validate(values):
 def load_settings():
     if not SETTINGS_PATH.exists():
         return dict(DEFAULTS)
-    return validate(json.loads(SETTINGS_PATH.read_text()))
+    values = json.loads(SETTINGS_PATH.read_text())
+    # Recover an old or externally edited animation choice without discarding
+    # the remaining preferences. New writes still pass strict validation.
+    if isinstance(values, dict) and values.get("dot_pattern") not in DOT_PATTERNS:
+        values["dot_pattern"] = DEFAULTS["dot_pattern"]
+    return validate(values)
 
 
 def save_settings(values):
@@ -58,5 +66,6 @@ def save_settings(values):
 
 def render_signature(settings):
     return (settings["font_size"], settings["show_title"], settings["animation"],
+            settings.get("dot_pattern", DEFAULTS["dot_pattern"]),
             settings["color_mode"], settings["custom_color"] if settings["color_mode"] == "custom" else "",
             settings["work_theme"], settings["idle_theme"])

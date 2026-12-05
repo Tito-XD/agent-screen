@@ -5,6 +5,7 @@ import unittest
 from PIL import ImageChops
 
 import times_gate_render as renderer
+from settings import DOT_PATTERNS
 
 
 class TimesGateRenderTests(unittest.TestCase):
@@ -89,6 +90,24 @@ class TimesGateRenderTests(unittest.TestCase):
         self.assertEqual(first[1]["theme"], later[1]["theme"])
         self.assertIsNotNone(ImageChops.difference(first[0]["image"], later[0]["image"]).getbbox())
         self.assertIsNone(ImageChops.difference(first[2]["image"], later[2]["image"]).getbbox())
+
+    def test_every_pattern_freezes_even_with_an_explicit_phase(self):
+        view = self.view()
+        for pattern in DOT_PATTERNS:
+            with self.subTest(pattern=pattern):
+                options = {"animation": False, "dot_pattern": pattern}
+                first = renderer.render_panels(dict(view, _phase=0.0), options, 0)
+                later = renderer.render_panels(dict(view, _phase=0.43), options, 0)
+                for index in (0, 1):
+                    self.assertEqual(first[index]["image"].tobytes(), later[index]["image"].tobytes())
+
+    def test_pattern_selection_reaches_task_and_activity(self):
+        view = self.view()
+        choices = [renderer.render_panels(view, {"dot_pattern": pattern}, 0) for pattern in DOT_PATTERNS]
+        for index in (0, 1):
+            self.assertEqual(len({panels[index]["image"].tobytes() for panels in choices}), len(DOT_PATTERNS))
+        for index in (2, 3, 4):
+            self.assertEqual(len({panels[index]["image"].tobytes() for panels in choices}), 1)
 
 
 if __name__ == "__main__":

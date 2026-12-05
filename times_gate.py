@@ -174,9 +174,10 @@ def panel_signatures(view, settings, elapsed):
     shared = [view["mode"], view["source_fresh"], settings.get("animation"),
               settings.get("color_mode"), settings.get("custom_color"), settings.get("show_title")]
     shared.insert(0, "agents")
-    return [signature([shared, pages, elapsed_minutes, int(elapsed // 12),
+    pattern = settings.get("dot_pattern", "breathe")
+    return [signature([shared, pattern, pages, elapsed_minutes, int(elapsed // 12),
                        view.get("summary"), view.get("holding_request")]),
-            signature([shared, pages]),
+            signature([shared, pattern, pages]),
             signature(["agents", int(view["now"] // 60)]),
             signature(["agents", settings.get("animation"), int(view["now"] // 60), weather.get("render_key"),
                        weather.get("current"), weather.get("usable"), weather.get("stale")]),
