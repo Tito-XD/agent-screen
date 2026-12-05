@@ -1,6 +1,6 @@
 """Small, deterministic display scenes; no observers, device I/O, or fake stats.
 
-Clock labels use view['now'] in local time; the clock's second hand advances
+Clock labels use view['now'] in local time; the clock's second marker advances
 once per real second. Task counts, totals, and system metrics stay truthful.
 """
 import io
@@ -15,14 +15,13 @@ from pathlib import Path
 
 from PIL import GifImagePlugin, Image, ImageChops, ImageColor, ImageDraw
 
-from identities import canonical_source, identity
-from render import BACKGROUND, FIRST_LINE, ICON_DIR, font, render, wrap
+from render import BACKGROUND, FIRST_LINE, font, render, wrap
+from dot_matrix import draw_text as draw_dot_text
+from settings import IDLE_THEMES, WORK_THEMES, RETIRED_IDLE_THEMES, RETIRED_WORK_THEMES
 
 
 SIZE = 240
 MAX_BYTES = 50000
-WORK_THEMES = ("classic", "fireflies", "weather", "sand", "pushbox")
-IDLE_THEMES = ("clock", "system", "sky", "lava", "matrix", "garden", "aquarium")
 MUTED = "#8C918A"
 GRID = "#242A26"
 GREEN = "#A7D985"
@@ -96,57 +95,6 @@ def _pages(view):
     return [page for page in (view.get("pages") or []) if isinstance(page, dict)]
 
 
-def _agents(view):
-    found = {}
-    for page in _pages(view):
-        if page.get("state") not in ("working", "approval", "question", "error"):
-            continue
-        key = canonical_source(page.get("source"))
-        if key and key not in found:
-            found[key] = (key, identity(key)[0], identity(key)[1], page.get("state"))
-    return list(found.values())[:6]
-
-
-def _stats(view):
-    return view.get("stats") if isinstance(view.get("stats"), dict) else {}
-
-
-def _per_source(view):
-    data = _stats(view).get("per_source") or {}
-    records = []
-    if isinstance(data, dict):
-        for source, value in data.items():
-            if isinstance(value, dict):
-                value = value.get("seconds", value.get("today_seconds", value.get("work_seconds", 0)))
-            seconds = max(0, _number(value))
-            if seconds:
-                records.append((canonical_source(source), seconds))
-    return sorted(records, key=lambda item: (-item[1], item[0]))[:6]
-
-
-@lru_cache(maxsize=64)
-def _icon(source, size):
-    try:
-        with Image.open(ICON_DIR / (canonical_source(source) + ".png")) as asset:
-            icon = asset.convert("RGBA")
-        icon.thumbnail((size, size), Image.Resampling.LANCZOS)
-        return icon
-    except (OSError, ValueError):
-        return None
-
-
-def _legend(image, agents):
-    draw = ImageDraw.Draw(image)
-    for index, (source, label, color, state) in enumerate(agents[:6]):
-        x, y = 12 + (index % 3) * 76, 196 + (index // 3) * 22
-        icon = _icon(source, 14)
-        if icon:
-            image.paste(icon, (x, y), icon)
-        else:
-            draw.rounded_rectangle((x + 2, y + 2, x + 11, y + 11), radius=2, fill=color)
-        _text(image, label, (x + 18, y + 1), 10, color, width=55)
-
-
 def _base(view, right=None):
     image = Image.new("RGB", (240, 240), BACKGROUND)
     _text(image, _time(view), (12, 12), 18)
@@ -155,151 +103,23 @@ def _base(view, right=None):
     return image
 
 
-def _grid(draw, area, spacing=6, color=GRID):
-    left, top, right, bottom = area
-    for y in range(top, bottom + 1, spacing):
-        for x in range(left, right + 1, spacing):
-            draw.ellipse((x, y, x + 1, y + 1), fill=color)
-
-
-def _fireflies(view, phase):
-    agents = _agents(view)
-    image = _base(view, "{} Agent".format(len(agents)))
-    draw = ImageDraw.Draw(image)
-    # The grass and stars are fixed; only actual Agent fireflies move.
-    for i in range(34):
-        x = 9 + i * 7
-        height = 4 + (i * 13) % 17
-        draw.line((x, 185, x + (i % 3) - 1, 185 - height), fill="#466440", width=1)
-    for x, y in ((31, 58), (104, 48), (197, 57), (157, 88), (64, 108)):
-        draw.point((x, y), fill="#53594D")
-    draw.ellipse((199, 45, 211, 57), fill="#D6DEC1")
-    draw.ellipse((204, 42, 214, 53), fill=BACKGROUND)
-    for index, (_, _, color, state) in enumerate(agents):
-        angle = phase * math.tau + index * 2.2
-        x = 40 + (index % 3) * 78 + math.sin(angle) * 11
-        y = 80 + (index // 3) * 58 + math.cos(angle * 2 + index) * 9
-        if state in NEEDS:
-            y = 166
-        pulse = (1 + math.sin(angle)) / 2
-        draw.ellipse((x - 13, y - 13, x + 13, y + 13), fill=_mix(color, 0.13 + pulse * 0.08))
-        draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill=_mix(color, 0.55 + pulse * 0.45))
-        draw.ellipse((x - 7, y - 11, x - 1, y - 7), fill="#9DA38B")
-        draw.ellipse((x + 1, y - 11, x + 7, y - 7), fill="#9DA38B")
-        draw.rectangle((x - 1, y - 10, x + 1, y - 6), fill="#D6DEC1")
-    _legend(image, agents)
-    return image
-
-
-def _weather(view, phase):
-    agents = _agents(view)
-    working = sum(page.get("state") == "working" for page in _pages(view))
-    attention = sum(page.get("state") in NEEDS for page in _pages(view))
-    image = _base(view, "{} 工作中".format(working))
-    draw = ImageDraw.Draw(image)
-    _grid(draw, (13, 46, 225, 180))
-    colors = [agent[2] for agent in agents] or ["#90B5EA"]
-    for i in range(min(72, working * 10)):
-        x = 18 + (i * 37) % 204
-        y = 48 + ((i * 23 + phase * 136) % 136)
-        color = colors[i % len(colors)]
-        draw.rectangle((x, y, x + 2, y + 4), fill=_mix(color, 0.5 + (i % 3) * 0.2))
-    if attention and phase < 0.18:
-        draw.line((150, 51, 139, 76, 151, 73, 139, 100), fill="#F4D774", width=3)
-    if not working:
-        draw.ellipse((100, 83, 140, 123), fill="#DBCE8D")
-        for i in range(8):
-            a = i * math.tau / 8
-            draw.line((120 + 27 * math.cos(a), 103 + 27 * math.sin(a),
-                       120 + 33 * math.cos(a), 103 + 33 * math.sin(a)), fill="#DBCE8D", width=2)
-    _legend(image, agents)
-    return image
-
-
-def _sand(view, phase):
-    records = _per_source(view)
-    image = _base(view, _duration(_stats(view).get("today_seconds", 0)))
-    draw = ImageDraw.Draw(image)
-    _grid(draw, (12, 48, 228, 224))
-    total = sum(seconds for _, seconds in records)
-    if total:
-        # Each horizontal layer's area follows actual accumulated source time.
-        for y in range(98, 225, 5):
-            width = (y - 90) * 0.80
-            fraction = 1 - ((y - 98) / 127) ** 2
-            cumulative = 0
-            selected = records[-1][0]
-            for source, seconds in records:
-                cumulative += seconds / total
-                if fraction <= cumulative:
-                    selected = source
-                    break
-            color = identity(selected)[1]
-            for x in range(12, 229, 5):
-                if abs(x - 120) < width:
-                    draw.ellipse((x, y, x + 2, y + 2), fill=color)
-        for i, (source, _) in enumerate(records):
-            y = 51 + ((phase * 66 + i * 13) % 66)
-            x = 117 + ((i * 7) % 9)
-            draw.rectangle((x, y, x + 2, y + 2), fill=identity(source)[1])
-    for index, (source, seconds) in enumerate(records):
-        x, y = 12 + (index // 3) * 110, 42 + (index % 3) * 18
-        color = identity(source)[1]
-        icon = _icon(source, 12)
-        if icon:
-            image.paste(icon, (x, y), icon)
-        else:
-            draw.ellipse((x + 2, y + 2, x + 9, y + 9), fill=color)
-        _text(image, identity(source)[0], (x + 16, y), 10, color, width=47)
-        _text(image, _duration(seconds), (x + 66, y), 10, color, width=40)
-    return image
-
-
-def _pushbox(view, phase):
-    agents = _agents(view)
-    image = _base(view, "{} Agent".format(len(agents)))
-    draw = ImageDraw.Draw(image)
-    for index, (source, name, color, state) in enumerate(agents):
-        y = 53 + index * 27
-        draw.line((42, y + 16, 226, y + 16), fill="#3D433B", width=1)
-        icon = _icon(source, 17)
-        if icon:
-            image.paste(icon, (13, y - 1), icon)
-        else:
-            draw.ellipse((17, y + 3, 26, y + 12), fill=color)
-        # A repeating toy movement, deliberately unrelated to task progress.
-        x = 55 + (1 + math.sin(phase * math.tau + index * 0.9)) * 63
-        if state in NEEDS:
-            x = 65 + index * 9
-        draw.ellipse((x - 7, y, x + 5, y + 12), fill=color)
-        draw.point((x + (0 if state in NEEDS else 2), y + 4), fill=BACKGROUND)
-        draw.rectangle((x + 8, y - 1, x + 23, y + 14), outline=color, width=2)
-        draw.line((x + 10, y + 12, x + 21, y + 1), fill=_mix(color, 0.65), width=1)
-        draw.ellipse((215, y + 4, 225, y + 14), outline="#5B7B48", width=1)
-    attention = sum(agent[3] in NEEDS for agent in agents)
-    if attention:
-        _text(image, "{} 待你处理".format(attention), (12, 219), 12, ORANGE)
-    return image
-
-
 def _clock(view, phase):
     image = Image.new("RGB", (240, 240), BACKGROUND)
     now = _when(view)
-    _text(image, now.strftime("%H"), (12, 27), 76, weight="bold")
-    _text(image, now.strftime("%M"), (12, 105), 76, weight="bold")
+    draw_dot_text(image, now.strftime("%H"), (12, 27), 10, 3.4, FIRST_LINE)
+    draw_dot_text(image, now.strftime("%M"), (12, 105), 10, 3.4, FIRST_LINE)
     draw = ImageDraw.Draw(image)
-    # The pointer is an actual second hand, starting at the snapshot's local
-    # second. Clock GIFs use 60 one-second frames; phase never speeds it up.
+    # This marker follows the real second; it never invents a loading cycle.
     cx, cy = 188, 126
-    for i in range(12):
-        angle = i * math.tau / 12
+    for i in range(60):
+        angle = i * math.tau / 60
         x, y = cx + 27 * math.sin(angle), cy - 27 * math.cos(angle)
-        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=_mix(GREEN, 0.3))
+        radius = 1.1 if i % 5 == 0 else 0.55
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=_mix(GREEN, 0.25))
     second = (int(_number(view.get("now"), time.time())) % 60 + round(phase * 60)) % 60
     angle = second * math.tau / 60
-    x, y = cx + 23 * math.sin(angle), cy - 23 * math.cos(angle)
-    draw.line((cx, cy, x, y), fill=GREEN, width=2)
-    draw.ellipse((cx - 2, cy - 2, cx + 2, cy + 2), fill=GREEN)
+    x, y = cx + 27 * math.sin(angle), cy - 27 * math.cos(angle)
+    draw.ellipse((x - 2.8, y - 2.8, x + 2.8, y + 2.8), fill=GREEN)
     _text(image, _date(view), (13, 211), 17, GREEN)
     return image
 
@@ -539,10 +359,6 @@ def _animation_time(view, phase):
     return _number(view.get("now"), 0) + phase * _number(view.get("_animation_seconds"), 60)
 
 
-def _idle_phase(view, phase, seconds):
-    return (_animation_time(view, phase) / seconds) % 1 if view.get("_native_scene") else phase
-
-
 @lru_cache(maxsize=36)
 def _sky_background(period, cloud_bucket=0):
     image = Image.new("RGB", (240, 240), BACKGROUND)
@@ -575,108 +391,6 @@ def _cloud(width, dusk, layer, night=False):
     return sprite.resize((width, height), Image.Resampling.LANCZOS)
 
 
-def _lava(view, phase):
-    phase = _idle_phase(view, phase, 24)
-    cpu = _metric(view, "cpu")
-    image = _base(view, "CPU —" if cpu is None else "CPU {}%".format(round(cpu)))
-    draw = ImageDraw.Draw(image)
-    load = (cpu or 0) / 100
-    warm = _mix("#F16C3B", load, "#D6B359")
-    blobs = []
-    for i in range(4):
-        angle = phase * math.tau * (2 if i == 2 else 1) + i * 1.7
-        blobs.append((50 + i * 47 + math.sin(angle) * 15,
-                      135 + math.cos(angle + i) * 57, 23 + (i % 2) * 10))
-    for y in range(48, 228, 5):
-        for x in range(12, 230, 5):
-            field = sum(radius * radius / (25 + (x - bx) ** 2 + (y - by) ** 2) for bx, by, radius in blobs)
-            if field > 0.68:
-                # A stationary heat gradient under the moving silhouette keeps
-                # quiet interior dots still instead of recoloring every blob.
-                level = 0.42 + 0.48 * (1 - (y - 48) / 180)
-                color = _mix(warm, level)
-            else:
-                color = GRID
-            draw.ellipse((x, y, x + 2, y + 2), fill=color)
-    return image
-
-
-def _matrix(view, phase):
-    phase = _idle_phase(view, phase, 18)
-    image = _base(view, _date(view))
-    draw = ImageDraw.Draw(image)
-    _grid(draw, (12, 46, 228, 228))
-    rows = 31
-    for column in range(18):
-        x = 14 + column * 12
-        head = int(phase * rows * (2 if column % 5 == 0 else 1) + column * 13) % rows
-        length = 3 + column % 5
-        for trail in range(length):
-            y = 47 + ((head - trail) % rows) * 6
-            color = "#E7F4CB" if trail == 0 else _mix(GREEN, 0.8 * (1 - trail / length))
-            draw.rectangle((x, y, x + 2, y + 2), fill=color)
-            if (column + trail) % 3 == 0:
-                draw.point((x + 4, y + 1), fill=color)
-    return image
-
-
-def _garden(view, phase):
-    phase = _idle_phase(view, phase, 24)
-    total = _count(_stats(view).get("completed_today"))
-    image = _base(view, _date(view))
-    draw = ImageDraw.Draw(image)
-    _text(image, str(total), (12, 43), 48, weight="bold", width=135)
-    _text(image, "朵", (164, 68), 17, MUTED)
-    for x in range(12, 229, 5):
-        draw.ellipse((x, 221, x + 2, 223), fill="#596345")
-    visible = min(total, 24)
-    colors = [identity(source)[1] for source, _ in _per_source(view)] or [GREEN, PURPLE, ORANGE, "#E2EBC8"]
-    for index in range(visible):
-        x = 23 + (index % 12) * 17
-        top = 136 + ((index * 29) % 58) - (index // 12) * 21
-        sway = math.sin(phase * math.tau * (2 if index % 3 else 3) + index) * 1.6
-        draw.line((x, 219, x + sway, top), fill="#687B4E", width=1)
-        color = colors[index % len(colors)]
-        for petal in range(5):
-            angle = petal * math.tau / 5
-            px, py = x + sway + 4 * math.sin(angle), top + 4 * math.cos(angle)
-            draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=color)
-        draw.ellipse((x + sway - 2, top - 2, x + sway + 2, top + 2), fill="#EBE7BD")
-    if total > visible:
-        _right(image, "+{}".format(total - visible), 106, 12, MUTED)
-    return image
-
-
-def _aquarium(view, phase):
-    phase = _idle_phase(view, phase, 24)
-    total = _count(_stats(view).get("completed_today"))
-    image = _base(view, "{} 条鱼".format(total))
-    draw = ImageDraw.Draw(image)
-    draw.line((12, 44, 228, 44), fill="#333F3A")
-    for x in range(12, 229, 5):
-        draw.rectangle((x, 225, x + 2, 227), fill="#5A614E")
-    for i in range(5):
-        x = 22 + i * 45
-        for j in range(7 + i % 4):
-            px = x + math.sin(j * 0.8 + phase * math.tau * 4) * 2
-            y = 219 - j * 5
-            draw.ellipse((px, y, px + 2, y + 2), fill="#526F42")
-    colors = ["#F3A44B", "#E6EBCF", "#A3ADEA", "#9BC9BF"]
-    for index in range(min(total, 16)):
-        x = ((index * 61 + phase * 264) % 264) - 12
-        y = 68 + (index * 31) % 112 + math.sin(phase * math.tau * 2 + index) * 2
-        color = colors[index % len(colors)]
-        draw.ellipse((x - 7, y - 4, x + 7, y + 4), fill=color)
-        draw.polygon([(x - 6, y), (x - 11, y - 4), (x - 11, y + 4)], fill=color)
-        draw.point((x + 4, y - 1), fill=BACKGROUND)
-    for i in range(3):
-        y = 205 - ((phase * 292 + i * 47) % 146)
-        draw.ellipse((207 + i * 4, y, 211 + i * 4, y + 4), outline="#647572")
-    if total > 16:
-        _text(image, "+{}".format(total - 16), (12, 49), 11, MUTED)
-    return image
-
-
 def _card(view, phase):
     mode = view.get("mode", "idle")
     summary = view.get("summary") if isinstance(view.get("summary"), dict) else {}
@@ -696,10 +410,7 @@ def _card(view, phase):
     return image
 
 
-SCENES = {"fireflies": _fireflies, "weather": _weather, "sand": _sand, "pushbox": _pushbox,
-          "clock": _clock, "system": _system, "sky": _sky, "lava": _lava,
-          "matrix": _matrix, "garden": _garden, "aquarium": _aquarium}
-
+SCENES = {"clock": _clock, "system": _system, "sky": _sky}
 
 def _encode(frames, colors, duration, info):
     # One shared table avoids color pumping and repeated local palette overhead.
@@ -760,6 +471,14 @@ def render_scene(view, path, settings=None, *, native=False):
     if mode not in ("work", "idle", "quiet", "away", "recap", "offline"):
         raise ValueError("Unknown scene mode: {}".format(mode))
     theme = settings.get("work_theme", "classic") if mode == "work" else settings.get("idle_theme", "clock")
+    if mode == "work" and theme in RETIRED_WORK_THEMES:
+        theme = "classic"
+    elif mode != "work" and theme in RETIRED_IDLE_THEMES:
+        theme = "clock"
+    elif mode != "work" and theme == "pet":
+        # The production Rust renderer owns the private pet library. The old
+        # Python comparison renderer uses the same unavailable-asset fallback.
+        theme = "sky"
     if mode == "work" and theme == "classic":
         pages = _pages(view)
         return render(pages[0] if pages else {"state": "idle", "source": ""}, path, settings)
@@ -782,9 +501,7 @@ def render_scene(view, path, settings=None, *, native=False):
     if native and animated and theme in IDLE_THEMES and theme != "clock":
         # Native RAM playback has no stock album's 50KB limit. Give slow scenes
         # real time to breathe instead of squeezing every motion into 3 seconds.
-        candidates = ({"sky": (300, 200, 128), "lava": (150, 160, 96),
-                       "matrix": (120, 150, 64), "garden": (120, 200, 64),
-                       "aquarium": (150, 160, 96), "system": (20, 500, 64)}[theme],)
+        candidates = ({"sky": (300, 200, 128), "system": (20, 500, 64)}[theme],)
     elif animated and theme == "clock":
         candidates = ((60, 1000, 64), (60, 1000, 32), (60, 1000, 16))
     else:

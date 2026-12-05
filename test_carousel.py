@@ -30,7 +30,7 @@ class NativeCarouselTests(unittest.TestCase):
         self.assertEqual(info["transport"], "native")
         self.assertEqual(info["session_keys"], [["codex", "a", "working"], ["workbuddy", "b", "working"]])
         self.assertEqual(info["hold_ms"], 30000)
-        self.assertEqual(info["flower_cycle_ms"], 2880)
+        self.assertEqual(info["dot_cycle_ms"], 2880)
         self.assertEqual(info["page_frame_counts"], [379, 379])
         self.assertEqual(info["frames"], 758)
         self.assertEqual(info["loop"], 0)
@@ -43,23 +43,29 @@ class NativeCarouselTests(unittest.TestCase):
         self.assertEqual(sum(durations[:375]), 30000)
         self.assertEqual(sum(durations), 60640)
 
-    def test_flower_moves_throughout_hold_without_changing_static_pixels(self):
+    def test_dots_move_throughout_hold_without_changing_static_pixels(self):
         with Image.open(self.path) as image:
             first = image.convert("RGB")
             previous = first
+            cycle = {first.tobytes()}
             for index in range(1, 375):
                 image.seek(index)
                 current = image.convert("RGB")
                 difference = ImageChops.difference(current, previous)
                 box = difference.getbbox()
-                self.assertIsNotNone(box)
-                self.assertGreaterEqual(box[0], 152)
-                self.assertGreaterEqual(box[1], 104)
-                self.assertLessEqual(box[2], 216)
-                self.assertLessEqual(box[3], 168)
-                self.assertLess(len(encode_patch(current, box)), 2500)
+                # Breathing naturally pauses at its extrema after quantization.
+                # A cycle must keep moving, but individual frames may repeat.
+                if box:
+                    self.assertGreaterEqual(box[0], 152)
+                    self.assertGreaterEqual(box[1], 104)
+                    self.assertLessEqual(box[2], 216)
+                    self.assertLessEqual(box[3], 168)
+                    self.assertLess(len(encode_patch(current, box)), 2500)
+                cycle.add(current.tobytes())
                 if index % 36 == 0:
                     self.assertIsNone(ImageChops.difference(current, first).getbbox())
+                    self.assertGreater(len(cycle), 8)
+                    cycle = {current.tobytes()}
                 previous = current
 
     def test_native_transition_changes_only_a_narrow_reveal_strip(self):
@@ -76,11 +82,11 @@ class NativeCarouselTests(unittest.TestCase):
 
     def test_animation_off_keeps_each_hold_static_and_retains_thirty_seconds(self):
         path = self.root / "native-static.gif"
-        with patch.object(carousel, "_animated_flower", wraps=carousel._animated_flower) as flower:
+        with patch.object(carousel, "_animated_dots", wraps=carousel._animated_dots) as dots:
             carousel.render_carousel(self.screens, path, {"animation": False}, max_bytes=None)
-        flower.assert_not_called()
+        dots.assert_not_called()
         info = carousel.carousel_info(path)
-        self.assertFalse(info["flower_animated"])
+        self.assertFalse(info["dot_animated"])
         self.assertEqual(info["page_frame_counts"], [124, 124])
         with Image.open(path) as image:
             first = image.convert("RGB")
@@ -96,9 +102,9 @@ class NativeCarouselTests(unittest.TestCase):
         screens = [{"source": source, "session_id": str(index), "state": "working",
                     "title": "核对设备状态并处理多会话轮播与中文标题显示"}
                    for index, source in enumerate(sources)]
-        with patch.object(carousel, "_animated_flower", wraps=carousel._animated_flower) as flower:
+        with patch.object(carousel, "_animated_dots", wraps=carousel._animated_dots) as dots:
             path = carousel.render_carousel(screens, self.root / "native-six.gif", max_bytes=None)
-        self.assertLessEqual(flower.call_count, 36 * 6)
+        self.assertLessEqual(dots.call_count, 36 * 6)
         info = carousel.carousel_info(path)
         self.assertEqual(info["pages"], 6)
         self.assertEqual(info["frames"], 6 * 379)
@@ -126,7 +132,7 @@ class NativeCarouselTests(unittest.TestCase):
         self.assertLessEqual(info["bytes"], 50000)
         self.assertEqual(info["hold_ms"], 5000)
         self.assertEqual(info["hold_frame_ms"], 250)
-        self.assertFalse(info["flower_animated"])
+        self.assertFalse(info["dot_animated"])
         self.assertNotIn("transport", info)
 
     def test_failed_stock_encoding_preserves_existing_destination(self):

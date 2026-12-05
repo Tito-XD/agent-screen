@@ -1,4 +1,4 @@
-"""Stock-safe carousel and native carousel with continuous flower animation."""
+"""Stock-safe carousel and native carousel with continuous dot animation."""
 import io
 import json
 import math
@@ -9,7 +9,8 @@ from pathlib import Path
 from PIL import GifImagePlugin, Image, ImageChops, ImageColor, ImageDraw
 
 from identities import identity
-from render import BACKGROUND, FIRST_LINE, _animated_flower, _flower_palette, _settings, render
+from dot_matrix import specification
+from render import BACKGROUND, FIRST_LINE, _animated_dots, _dot_palette, _settings, render
 
 
 MAX_BYTES = 50000
@@ -19,8 +20,8 @@ DOT_GRAY = "#505452"
 HOLD_FRAME_MS = 250
 BLEND_WIDTH = 48
 NATIVE_HOLD_MS = 30000
-NATIVE_FRAME_MS = 80
-NATIVE_FLOWER_FRAMES = 36
+NATIVE_DOT_FRAMES = specification()["animation"]["frames"]
+NATIVE_FRAME_MS = round(specification()["animation"]["period_seconds"] * 1000 / NATIVE_DOT_FRAMES)
 NATIVE_WIPE_STEPS = 4
 NATIVE_BLEND_WIDTH = 16
 _COMMENT = b"agent-screen-carousel:"
@@ -168,12 +169,12 @@ def _encode(pages, indexed, palette, fixed, steps, info):
 
 
 def _native_encode(pages, screens, foregrounds, options):
-    """Reuse 36 encoded flower deltas per brand throughout each 30-second hold."""
+    """Reuse 36 encoded dot deltas per brand throughout each 30-second hold."""
     animated = [options["animation"] and screen.get("state") == "working" for screen in screens]
     active_colors = list(dict.fromkeys(color for color, moving in zip(foregrounds, animated) if moving))
     ramps = []
     for color in active_colors:
-        raw = _flower_palette(color).getpalette()[:24]
+        raw = _dot_palette(color).getpalette()[:24]
         ramps.extend("#{:02x}{:02x}{:02x}".format(*raw[i:i + 3]) for i in range(0, len(raw), 3))
     # Index 255 is reserved for transparent delta pixels.
     palette, fixed = _palette(pages, foregrounds, 255, ramps)
@@ -181,9 +182,9 @@ def _native_encode(pages, screens, foregrounds, options):
     tiles = {}
     blank = Image.new("RGB", (240, 240), BACKGROUND)
     for color in active_colors:
-        tiles[color] = [_quantize(_animated_flower(blank, color, phase * 12 / NATIVE_FLOWER_FRAMES)
+        tiles[color] = [_quantize(_animated_dots(blank, color, phase * 12 / NATIVE_DOT_FRAMES, options["dot_pattern"])
                                   .crop((152, 104, 216, 168)), palette, fixed)
-                        for phase in range(NATIVE_FLOWER_FRAMES)]
+                        for phase in range(NATIVE_DOT_FRAMES)]
 
     def encode(image, offset=(0, 0), duration=NATIVE_FRAME_MS, transparent=False):
         flags = {"transparency": 255} if transparent else {}
@@ -206,8 +207,8 @@ def _native_encode(pages, screens, foregrounds, options):
 
     # Keep one tiny GIF block for each transition in the 2.88-second cycle.
     # Repeating a cycle copies bytes, rather than rendering/quantizing again.
-    cycles = {color: [delta(frames[(phase - 1) % NATIVE_FLOWER_FRAMES], frames[phase], (152, 104))
-                      for phase in range(NATIVE_FLOWER_FRAMES)] for color, frames in tiles.items()}
+    cycles = {color: [delta(frames[(phase - 1) % NATIVE_DOT_FRAMES], frames[phase], (152, 104))
+                      for phase in range(NATIVE_DOT_FRAMES)] for color, frames in tiles.items()}
     keys = []
     for index, page in enumerate(indexed):
         key = page.copy()
@@ -222,8 +223,9 @@ def _native_encode(pages, screens, foregrounds, options):
                                   + NATIVE_WIPE_STEPS for moving in animated],
             "transition_ms": NATIVE_WIPE_STEPS * NATIVE_FRAME_MS,
             "transition_frames": NATIVE_WIPE_STEPS, "colors": 255,
-            "effect": "native_soft_horizontal_wipe", "flower_animated": any(animated),
-            "animated_pages": animated, "flower_cycle_ms": NATIVE_FLOWER_FRAMES * NATIVE_FRAME_MS,
+            "effect": "native_soft_horizontal_wipe", "dot_animated": any(animated),
+            "dot_pattern": options["dot_pattern"],
+            "animated_pages": animated, "dot_cycle_ms": NATIVE_DOT_FRAMES * NATIVE_FRAME_MS,
             "keyframes": "full_screen", "hold_frame_ms": NATIVE_FRAME_MS if any(animated) else HOLD_FRAME_MS}
     output = io.BytesIO()
     header, _ = GifImagePlugin.getheader(keys[0].copy(), palette=bytes(palette.getpalette()), info={
@@ -238,8 +240,8 @@ def _native_encode(pages, screens, foregrounds, options):
             output.write(encode(key))
             count, remaining = divmod(NATIVE_HOLD_MS, NATIVE_FRAME_MS)
             for tick in range(1, count):
-                output.write(cycles[foregrounds[index]][tick % NATIVE_FLOWER_FRAMES])
-            current.paste(tiles[foregrounds[index]][(count - 1) % NATIVE_FLOWER_FRAMES], (152, 104))
+                output.write(cycles[foregrounds[index]][tick % NATIVE_DOT_FRAMES])
+            current.paste(tiles[foregrounds[index]][(count - 1) % NATIVE_DOT_FRAMES], (152, 104))
             if remaining:
                 output.write(encode(noop, duration=remaining))
         else:
@@ -281,8 +283,8 @@ def render_carousel(screens, path, settings=None, max_bytes=MAX_BYTES):
     Return Path on success and leave an existing destination untouched on
     failure. Every hold starts with an explicit 240x240 keyframe, followed by
     short no-change frames during the original five-second stock hold. With
-    max_bytes=None, pages hold for thirty seconds and working flowers animate
-    at 12.5 fps throughout, using reusable flower deltas.
+    max_bytes=None, pages hold for thirty seconds and working dots animate
+    at 12.5 fps throughout, using reusable dot deltas.
     Encoding details are readable with carousel_info(path).
     """
     if not isinstance(screens, (list, tuple)) or not 2 <= len(screens) <= 6:
@@ -315,7 +317,7 @@ def render_carousel(screens, path, settings=None, max_bytes=MAX_BYTES):
         encoded_pages = [_quantize(page, palette, fixed) for page in pages]
         info = {"pages": len(pages), "hold_ms": HOLD_MS, "transition_ms": WIPE_MS,
                 "transition_frames": steps, "colors": max(colors, len(fixed)),
-                "effect": effect, "flower_animated": False,
+                "effect": effect, "dot_animated": False, "dot_pattern": options["dot_pattern"],
                 "keyframes": "full_screen", "hold_frame_ms": HOLD_FRAME_MS}
         data = _encode(pages, encoded_pages, palette, fixed, steps, info)
         smallest = len(data) if smallest is None else min(smallest, len(data))

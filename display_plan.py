@@ -42,7 +42,7 @@ def view_signature(view, settings_signature, now):
         minute = int(pages[0].get("elapsed_seconds", 0)) // 60
     summary = view.get("summary", {})
     # Weather updates should repaint the sky promptly, while a routine refresh
-    # must not restart the working flower or its carousel.
+    # must not restart the working dot animation or its carousel.
     weather = view.get("weather") or {}
     weather_key = str(weather.get("render_key", "")) if view["mode"] == "idle" else ""
     return (view["mode"], cards, settings_signature, minute,

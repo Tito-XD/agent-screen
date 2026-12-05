@@ -22,7 +22,7 @@ import time
 
 SOURCE = Path(__file__).resolve().parent
 DESTINATION = Path.home() / "Library" / "Application Support" / "Agent Screen"
-ASSETS = ("fonts", "icons", "licenses")
+ASSETS = ("fonts", "icons", "licenses", "visuals")
 DATA = ("runtime", "previews")
 
 

@@ -6,6 +6,8 @@ import math
 import re
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFont
 from identities import canonical_source, identity
+from dot_matrix import animation_tile, specification, static_phase
+from settings import DOT_PATTERNS
 
 STATE_WORDS = {
     "working": ("on", "it."),
@@ -23,6 +25,7 @@ DEFAULT_SETTINGS = {
     "font_size": 76,
     "show_title": True,
     "animation": True,
+    "dot_pattern": "breathe",
     "color_mode": "agent",
     "custom_color": "#FFFFFF",
 }
@@ -86,6 +89,10 @@ def _settings(settings):
     for key in ("show_title", "animation"):
         if isinstance(supplied.get(key), bool):
             options[key] = supplied[key]
+    pattern = supplied.get("dot_pattern", options["dot_pattern"])
+    if pattern not in DOT_PATTERNS:
+        raise ValueError("点阵动画无效")
+    options["dot_pattern"] = pattern
     if supplied.get("color_mode") in ("agent", "custom"):
         options["color_mode"] = supplied["color_mode"]
     color = supplied.get("custom_color")
@@ -115,54 +122,12 @@ def _phrase_layout(words, requested_size):
     return face, positions
 
 
-def _flower_mask(frame=0):
-    """Rotate the connected six-petal silhouette inside a fixed 64px tile."""
-    scale, side = 4, 64
-    mask = Image.new("L", (side * scale, side * scale), 0)
-    pen = ImageDraw.Draw(mask)
-    center = side * scale / 2
-    rotation = (frame % 12) * math.tau / 72
-    # Every petal contributes to the same mask. Color is applied only once,
-    # so overlapping roots cannot produce seams or a separate center disc.
-    for arm in range(6):
-        angle = -math.pi / 2 + rotation + arm * math.tau / 6
-        end = (center + 22 * scale * math.cos(angle),
-               center + 22 * scale * math.sin(angle))
-        pen.line([(center, center), end], fill=255, width=16 * scale)
-        radius = 8 * scale
-        pen.ellipse((end[0] - radius, end[1] - radius, end[0] + radius, end[1] + radius), fill=255)
-    return mask.resize((side, side), Image.Resampling.LANCZOS)
+def _dot_tile(foreground, frame=0, pattern="breathe"):
+    return animation_tile(foreground, (frame % 12) / 12, pattern=pattern)
 
 
-@lru_cache(maxsize=32)
-def _flower_tint(foreground):
-    """A stationary gradient in tile coordinates, independent of petal phase."""
-    side = 64
-    background = ImageColor.getrgb(BACKGROUND)
-    color = ImageColor.getrgb(foreground)
-    pixels = []
-    for y in range(side):
-        for x in range(side):
-            dx, dy = x - side / 2, y - side / 2
-            radius = math.hypot(dx, dy)
-            # Angular contrast vanishes smoothly at the center, rather than
-            # painting a circular hub over independently colored petals.
-            flow = -radius * dy / (30 * 30)
-            level = max(0.54, min(1.0, 0.77 + 0.23 * flow))
-            pixels.append(tuple(round(b + (c - b) * level) for b, c in zip(background, color)))
-    tint = Image.new("RGB", (side, side))
-    tint.putdata(pixels)
-    return tint
-
-
-def _flower_tile(foreground, frame=0):
-    tile = Image.new("RGB", (64, 64), BACKGROUND)
-    tile.paste(_flower_tint(foreground), (0, 0), _flower_mask(frame))
-    return tile
-
-
-def _snowflake(image, foreground, frame=0):
-    tile = _flower_tile(foreground, frame)
+def _draw_activity(image, foreground, pattern="breathe"):
+    tile = animation_tile(foreground, static_phase(), pattern=pattern)
     image.paste(tile, (152, 104))
 
 
@@ -224,7 +189,7 @@ def _quantized(image, palette, foreground):
 
 
 @lru_cache(maxsize=32)
-def _flower_palette(foreground):
+def _dot_palette(foreground):
     background = ImageColor.getrgb(BACKGROUND)
     target = ImageColor.getrgb(foreground)
     colors = []
@@ -237,10 +202,10 @@ def _flower_palette(foreground):
     return palette
 
 
-def _animated_flower(image, foreground, phase):
+def _animated_dots(image, foreground, phase, pattern="breathe"):
     animated = image.copy()
-    tile = _flower_tile(foreground, phase).quantize(
-        palette=_flower_palette(foreground), dither=Image.Dither.NONE).convert("RGB")
+    tile = _dot_tile(foreground, phase, pattern).quantize(
+        palette=_dot_palette(foreground), dither=Image.Dither.NONE).convert("RGB")
     animated.paste(tile, (152, 104))
     return animated
 
@@ -271,13 +236,16 @@ def render(screen, path, settings=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix.lower() == ".gif" and state == "working" and options["animation"]:
         # The stock GIF player needs enough time to decode and draw each frame.
-        # Keep the same turn speed while leaving room for its rendering loop.
-        for count, duration in ((36, 80), (24, 120)):
-            frames = [_quantized(_animated_flower(img, foreground, frame * 12 / count), palette, foreground)
+        # Keep each pattern's shared period while leaving room for decoding.
+        config = specification()["animation"]
+        period_ms = round(config["period_seconds"] * 1000)
+        for count in (config["frames"], 24):
+            duration = round(period_ms / count)
+            frames = [_quantized(_animated_dots(img, foreground, frame * 12 / count, options["dot_pattern"]), palette, foreground)
                       for frame in range(count)]
             output = io.BytesIO()
             # Explicit global palette avoids repeating a color table for every
-            # delta frame. Only the flower's shades are reduced; type stays sharp.
+            # delta frame. Only the dots' shades are reduced; type stays sharp.
             frames[0].save(output, format="GIF", save_all=True, append_images=frames[1:],
                            duration=duration, loop=0, optimize=True, disposal=1,
                            palette=bytes(palette.getpalette()))
@@ -288,7 +256,7 @@ def render(screen, path, settings=None):
             raise ValueError("Animated status exceeds the display's 50 KB limit")
     else:
         if state == "working":
-            _snowflake(img, foreground)
+            _draw_activity(img, foreground, pattern=options["dot_pattern"])
         if path.suffix.lower() == ".gif":
             _quantized(img, palette, foreground).save(path, format="GIF")
         else:

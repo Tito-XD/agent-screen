@@ -78,9 +78,9 @@ void drawStandbyDisplay(Display &display, bool synced, uint32_t localMinute) {
   char time[6] = "--:--";
   if (synced) snprintf(time, sizeof(time), "%02u:%02u", unsigned(localMinute / 60 % 24),
                         unsigned(localMinute % 60));
-  // Preserve the 72px MiSans shapes; tighter letter spacing keeps all times <=208px.
-  int width = standbyTextWidth(STANDBY_TIME, time, -3);
-  drawStandbyText(display, STANDBY_TIME, time, (240 - width) / 2, 68, -3);
+  // Monospaced round-dot numerals keep every time <=208px without compressed spacing.
+  int width = standbyTextWidth(STANDBY_TIME, time);
+  drawStandbyText(display, STANDBY_TIME, time, (240 - width) / 2, 68);
   display.setAddrWindow(18, 151, 204, 1);
   display.pushColor(0x31C6, 204);
   display.endWrite();

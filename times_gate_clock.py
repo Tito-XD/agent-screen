@@ -1,19 +1,17 @@
 """A quiet, five-screen HH:MM clock with a device-side blinking colon.
 
-The four numerals use one baseline and font size. Only the two small dots
+The four numerals use one shared 5x7 circular-dot grid. Only the two small dots
 change between animation frames; brightness belongs to the device controller.
 """
 from datetime import datetime
-from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageColor, ImageDraw
 
-from render import font
+from dot_matrix import draw_text as draw_dot_text
 
 
 SIZE = 128
-FONT_SIZE = 150
 NIGHT_COLOR = "#C58B50"
 DAY_COLOR = "#F5DFC3"
 COLON_LEVELS = (0.18, 0.24, 0.36, 0.48, 0.40, 0.28, 0.20, 0.18)
@@ -22,23 +20,9 @@ PANEL_NAMES = ("clock:hour-tens", "clock:hour-ones", "clock:colon",
 TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
-@lru_cache(maxsize=1)
-def _digit_geometry():
-    face = font(FONT_SIZE, "bold")
-    bounds = [face.getbbox(digit, anchor="ls") for digit in "0123456789"]
-    top = min(box[1] for box in bounds)
-    bottom = max(box[3] for box in bounds)
-    # The same baseline prevents the numbers from jumping at minute changes.
-    baseline = round((SIZE - (bottom - top)) / 2 - top)
-    return face, baseline
-
-
 def _digit_image(digit, color):
     image = Image.new("RGB", (SIZE, SIZE), "black")
-    face, baseline = _digit_geometry()
-    left, _, right, _ = face.getbbox(digit, anchor="ls")
-    x = round((SIZE - (right - left)) / 2 - left)
-    ImageDraw.Draw(image).text((x, baseline), digit, font=face, fill=color, anchor="ls")
+    draw_dot_text(image, digit, (26.5, 10.5), 16, 5.5, color)
     return image
 
 

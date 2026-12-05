@@ -1,0 +1,172 @@
+{
+  "source": {
+    "name": "Dots Engine",
+    "url": "https://dotsengine.dev",
+    "registry": "https://dotsengine.dev/r/dot-matrix.json",
+    "retrieved": "2026-12-05",
+    "registry_sha256": "d25a44febc00decaf339dc7680b03f0a57041a17fb5c4cf944c6aca3cafd9977",
+    "license": "MIT + Commons Clause; see licenses/LICENSE-DotsEngine.txt"
+  },
+  "font": {
+    "width": 5,
+    "height": 7,
+    "glyphs": {
+      "0": [
+        "01110",
+        "10001",
+        "10011",
+        "10101",
+        "11001",
+        "10001",
+        "01110"
+      ],
+      "1": [
+        "00100",
+        "01100",
+        "00100",
+        "00100",
+        "00100",
+        "00100",
+        "01110"
+      ],
+      "2": [
+        "01110",
+        "10001",
+        "00001",
+        "00010",
+        "00100",
+        "01000",
+        "11111"
+      ],
+      "3": [
+        "11111",
+        "00010",
+        "00100",
+        "00010",
+        "00001",
+        "10001",
+        "01110"
+      ],
+      "4": [
+        "00010",
+        "00110",
+        "01010",
+        "10010",
+        "11111",
+        "00010",
+        "00010"
+      ],
+      "5": [
+        "11111",
+        "10000",
+        "11110",
+        "00001",
+        "00001",
+        "10001",
+        "01110"
+      ],
+      "6": [
+        "00110",
+        "01000",
+        "10000",
+        "11110",
+        "10001",
+        "10001",
+        "01110"
+      ],
+      "7": [
+        "11111",
+        "00001",
+        "00010",
+        "00100",
+        "01000",
+        "01000",
+        "01000"
+      ],
+      "8": [
+        "01110",
+        "10001",
+        "10001",
+        "01110",
+        "10001",
+        "10001",
+        "01110"
+      ],
+      "9": [
+        "01110",
+        "10001",
+        "10001",
+        "01111",
+        "00001",
+        "00010",
+        "01100"
+      ],
+      ":": [
+        "00000",
+        "01100",
+        "01100",
+        "00000",
+        "01100",
+        "01100",
+        "00000"
+      ],
+      "-": [
+        "00000",
+        "00000",
+        "00000",
+        "11111",
+        "00000",
+        "00000",
+        "00000"
+      ]
+    }
+  },
+  "orbit": {
+    "grid": 9,
+    "spots": 2,
+    "spot_radius": 0.17,
+    "orbit_radius": 0.62,
+    "trail_length": 0.3,
+    "trail_samples": 8,
+    "trail_decay": 1.6,
+    "upstream_duration_ms": 1400
+  },
+  "animation": {
+    "grid": 9,
+    "extent": 28.0,
+    "dot_radius": 2.4,
+    "base_light": 0.1,
+    "period_seconds": 2.88,
+    "frames": 36,
+    "static_phase": 0.25
+  },
+  "breathe": {
+    "min_radius": 0.22,
+    "radius_range": 0.4,
+    "min_light": 0.45,
+    "light_range": 0.55,
+    "upstream_duration_ms": 2400
+  },
+  "ripple": {
+    "frequency": 9.0,
+    "cycles": 2.0,
+    "decay": 1.4,
+    "gain": 1.8,
+    "upstream_duration_ms": 2000
+  },
+  "wave": {
+    "amplitude": 0.7,
+    "frequency": 2.6,
+    "half_width": 0.1125,
+    "upstream_duration_ms": 1800
+  },
+  "weave": {
+    "amplitude": 0.7,
+    "frequency": 2.6,
+    "half_width": 0.075,
+    "depth_base": 0.55,
+    "depth_range": 0.45,
+    "upstream_pattern": "helix",
+    "upstream_duration_ms": 2000
+  }
+}

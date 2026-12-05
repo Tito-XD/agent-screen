@@ -12,16 +12,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from PIL import Image, ImageColor, ImageDraw
 
 from identities import canonical_source, identity
-from render import BACKGROUND, FIRST_LINE, ICON_DIR, STATE_WORDS, _flower_tile, font
+from render import BACKGROUND, FIRST_LINE, ICON_DIR, STATE_WORDS, _dot_tile, font
 from themes import SCENES, GREEN, GRID, MUTED, ORANGE, PURPLE
+from dot_matrix import draw_text as draw_dot_text, animation_tile, static_phase
 
 SIZE = 128
 PADDING = 7
 TITLE_SIZE = 12
 TASK_SECONDS = 12
-THEME_SECONDS = 45
-ACTIVITY_THEMES = ("fireflies", "weather", "sand", "pushbox")
-AMBIENT_THEMES = ("system", "system", "lava", "matrix", "garden", "aquarium")
 
 
 def _number(value, default=0.0):
@@ -157,8 +155,8 @@ def _task(view, settings, elapsed):
     for index, word in enumerate(words):
         _text(image, word, (7, 32 + index * 33), size, FIRST_LINE if index == 0 else foreground, weight="bold")
     if state == "working":
-        phase = _phase(view, elapsed, settings.get("animation", True))
-        tile = _flower_tile(foreground, phase * 12).resize((30, 30), Image.Resampling.LANCZOS)
+        phase = _phase(view, elapsed, True) if settings.get("animation", True) else static_phase()
+        tile = _dot_tile(foreground, phase * 12, settings.get("dot_pattern", "breathe")).resize((30, 30), Image.Resampling.LANCZOS)
         image.paste(tile, (88, 58))
     title = str(page.get("title") or page.get("project") or "")
     title_pages = _title_pages(title)
@@ -184,43 +182,35 @@ def _scene(view, name, elapsed, animated):
     return SCENES[name](snapshot, phase).convert("RGB").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
-def _activity(view, elapsed, animated):
-    theme = ACTIVITY_THEMES[int(elapsed // THEME_SECONDS) % len(ACTIVITY_THEMES)]
-    image = _scene(view, theme, elapsed, animated)
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, 127, 19), fill=BACKGROUND)
+def _activity(view, settings, elapsed, animated):
+    image = _blank()
     pages = [page for page in view.get("pages", []) if isinstance(page, dict)]
     if view.get("mode") == "offline":
         pages = []
     active = [page for page in pages if page.get("state") in ("working", "approval", "question", "error")]
+    working = sum(page.get("state") == "working" for page in active)
     needs = sum(page.get("state") in ("approval", "question", "error") for page in active)
-    if theme == "sand":
-        _text(image, "今日", (7, 6), 12, MUTED)
-        _right(image, _duration((view.get("stats") or {}).get("today_seconds")), 6, 12)
-    else:
-        _text(image, "{} 工作中".format(sum(page.get("state") == "working" for page in active)), (7, 6), 12)
-        if needs:
-            _right(image, "{} !".format(needs), 6, 12, ORANGE)
-    # Replace tiny duplicated source labels with the original icons. State and
-    # titles remain on panel 0; this panel is the at-a-glance activity picture.
-    if theme in ("fireflies", "weather"):
-        draw.rectangle((0, 103, 127, 127), fill=BACKGROUND)
-        sources = list(dict.fromkeys(str(page.get("source", "")) for page in active if page.get("source")))[:6]
-        for index, source in enumerate(sources):
-            icon = _icon(source, 16)
-            x = 7 + index * 19
-            if icon:
-                image.paste(icon, (x, 109), icon)
-            else:
-                draw.ellipse((x + 3, 112, x + 12, 121), fill=identity(source)[1])
-    return {"name": "activity:" + theme, "image": image, "theme": theme}
+    color = ORANGE if needs else (identity(active[0].get("source"))[1] if active else MUTED)
+    _text(image, "{} 工作中".format(working), (7, 6), 12)
+    if needs:
+        _right(image, "{} !".format(needs), 6, 12, ORANGE)
+    phase = _phase(view, elapsed, True) if animated else static_phase()
+    tile = animation_tile(color, phase, size=76, active=working > 0,
+                          pattern=settings.get("dot_pattern", "breathe"))
+    image.paste(tile, (26, 24))
+    sources = list(dict.fromkeys(str(page.get("source", "")) for page in active if page.get("source")))[:6]
+    for index, source in enumerate(sources):
+        icon = _icon(source, 16)
+        if icon:
+            image.paste(icon, (7 + index * 19, 109), icon)
+    return {"name": "activity:dots", "image": image, "theme": "dots"}
 
 
 def _clock(view):
     image = _blank()
     now = _when(view)
-    _text(image, now.strftime("%H"), (9, 20), 43, FIRST_LINE, weight="bold")
-    _text(image, now.strftime("%M"), (9, 66), 43, GREEN, weight="bold")
+    draw_dot_text(image, now.strftime("%H"), (9, 32), 6, 2, FIRST_LINE)
+    draw_dot_text(image, now.strftime("%M"), (9, 78), 6, 2, GREEN)
     _right(image, "周" + "一二三四五六日"[now.weekday()], 86, 12, MUTED)
     _text(image, now.strftime("%m.%d"), (9, 7), 12, MUTED)
     return {"name": "clock", "image": image}
@@ -285,24 +275,7 @@ def _system(view):
 
 
 def _ambient(view, elapsed, animated):
-    theme = AMBIENT_THEMES[int(elapsed // THEME_SECONDS) % len(AMBIENT_THEMES)]
-    if theme == "system":
-        image = _system(view)
-    else:
-        image = _scene(view, theme, elapsed, animated)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 0, 127, 20), fill=BACKGROUND)
-        if theme == "lava":
-            cpu = _number((view.get("metrics") or {}).get("cpu"), None)
-            _text(image, "CPU", (7, 6), 12, MUTED)
-            _right(image, "—" if cpu is None else "{}%".format(round(cpu)), 6, 12)
-        elif theme in ("garden", "aquarium"):
-            total = max(0, int(_number((view.get("stats") or {}).get("completed_today"))))
-            _text(image, "今日完成", (7, 6), 12, MUTED)
-            _right(image, total, 6, 12, GREEN)
-        else:
-            _text(image, _duration((view.get("stats") or {}).get("today_seconds")), (7, 6), 12, GREEN)
-    return {"name": "ambient:" + theme, "image": image, "theme": theme}
+    return {"name": "ambient:system", "image": _system(view), "theme": "system"}
 
 
 def render_panels(view, settings, elapsed=0):
@@ -317,7 +290,7 @@ def render_panels(view, settings, elapsed=0):
     elapsed = max(0, _number(elapsed))
     animated = settings.get("animation", True) is not False and view.get("mode") != "away"
     activity_view = dict(view, pages=[]) if view.get("mode") == "offline" else view
-    return [_task(view, settings, elapsed), _activity(activity_view, elapsed, animated),
+    return [_task(view, settings, elapsed), _activity(activity_view, settings, elapsed, animated),
             _clock(view), _sky(view, elapsed, animated), _ambient(view, elapsed, animated)]
 
 
