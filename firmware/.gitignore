@@ -1,0 +1,5 @@
+.pio/
+credentials.local.json
+src/auth_key.h
+dist/
+__pycache__/

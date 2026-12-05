@@ -1,0 +1,26 @@
+# Local device state, private assets and installation links
+/runtime
+/previews
+/runtime.before-*/
+/previews.before-*/
+/pets/standby/
+/pets/collection/
+credentials.local.json
+auth_key.h
+.env
+.env.*
+!.env.example
+
+# Build and test output (do not ignore Rust src/state/)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pio/
+.build/
+target/
+build/
+dist/
+artifacts/
+*.log
+.DS_Store

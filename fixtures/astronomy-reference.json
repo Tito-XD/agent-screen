@@ -1,0 +1,1085 @@
+{
+  "source": "https://github.com/mourner/suncalc/blob/aca7c1cbff4b40820c2c42579ea57d24a6f08be9/test/fixtures.json",
+  "generated": "2026-06-17T17:39:51.096Z",
+  "about": {
+    "positions": "JPL Horizons topocentric apparent, REFRACTED for both Sun and Moon. azimuth deg North-referenced clockwise; altitude deg.",
+    "moonGeo": "JPL Horizons geocentric: fraction 0-1, distance km.",
+    "times": "USNO oneday (tz=0/UTC). sundata/moondata phen times \"HH:MM\"; civil twilight only."
+  },
+  "positions": [
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 108.924872,
+      "altitude": -18.766644
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 279.349396,
+      "altitude": -24.565769
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 103.519702,
+      "altitude": 2.885664
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 283.537741,
+      "altitude": -2.095406
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 99.89337,
+      "altitude": 26.040483
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 289.660668,
+      "altitude": 19.941403
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 110.597764,
+      "altitude": -19.06361
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "sun",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 280.784531,
+      "altitude": -25.542816
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 292.004983,
+      "altitude": 22.596746
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 93.023902,
+      "altitude": 26.606229
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 88.728272,
+      "altitude": 7.954291
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 267.160787,
+      "altitude": 12.052338
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 23.480935,
+      "altitude": -9.526973
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 198.195892,
+      "altitude": 8.903343
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 331.34887,
+      "altitude": 11.474472
+    },
+    {
+      "location": "Longyearbyen",
+      "latitude": 78.22334,
+      "longitude": 15.64689,
+      "body": "moon",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 138.07851,
+      "altitude": 32.738123
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 126.596772,
+      "altitude": -0.032535
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 277.261005,
+      "altitude": -35.255054
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 112.931832,
+      "altitude": 17.704951
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 292.907165,
+      "altitude": -17.106283
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 97.278104,
+      "altitude": 36.856879
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 307.419846,
+      "altitude": 1.189617
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 128.173244,
+      "altitude": 0.214791
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "sun",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 278.025208,
+      "altitude": -36.755321
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 310.742079,
+      "altitude": 2.633606
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 89.878431,
+      "altitude": 34.069848
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 96.260038,
+      "altitude": 15.770656
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 284.906443,
+      "altitude": 2.683988
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 44.602555,
+      "altitude": -28.861533
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 219.197109,
+      "altitude": 30.226791
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 345.050725,
+      "altitude": -15.935097
+    },
+    {
+      "location": "Kyiv",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "body": "moon",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 137.288376,
+      "altitude": 58.090085
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 212.062011,
+      "altitude": 28.656312
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 80.038985,
+      "altitude": -61.161479
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 227.461885,
+      "altitude": 47.949372
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 47.59036,
+      "altitude": -47.338081
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 261.8818,
+      "altitude": 61.481435
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 32.280564,
+      "altitude": -27.158613
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 213.16021,
+      "altitude": 27.380234
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "sun",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 82.531836,
+      "altitude": -60.070308
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 31.395193,
+      "altitude": -23.951809
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 263.314216,
+      "altitude": 67.36876
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 217.807784,
+      "altitude": 62.516806
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 14.536152,
+      "altitude": -45.600844
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 111.258843,
+      "altitude": 32.732277
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 287.741035,
+      "altitude": -29.386493
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 63.239463,
+      "altitude": -0.388036
+    },
+    {
+      "location": "Shanghai",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "body": "moon",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 281.940338,
+      "altitude": 29.503802
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 272.066726,
+      "altitude": 41.861031
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 130.672482,
+      "altitude": -10.474741
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 294.611185,
+      "altitude": 28.455433
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 114.6563,
+      "altitude": -27.692281
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 310.613761,
+      "altitude": 10.270287
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 90.956474,
+      "altitude": -41.023178
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 270.347659,
+      "altitude": 40.908464
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "sun",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 129.985486,
+      "altitude": -9.001648
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-01-03T06:00:00Z",
+      "azimuth": 85.394984,
+      "altitude": -42.486242
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-01-03T18:00:00Z",
+      "azimuth": 316.875385,
+      "altitude": 10.662584
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-03-20T06:00:00Z",
+      "azimuth": 312.806888,
+      "altitude": 29.444984
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-03-20T18:00:00Z",
+      "azimuth": 121.393485,
+      "altitude": -50.318702
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-06-21T06:00:00Z",
+      "azimuth": 39.249562,
+      "altitude": 42.435974
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-06-21T18:00:00Z",
+      "azimuth": 225.270535,
+      "altitude": -40.487365
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-12-21T06:00:00Z",
+      "azimuth": 66.814003,
+      "altitude": -7.463167
+    },
+    {
+      "location": "Melbourne",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "body": "moon",
+      "timestamp": "2026-12-21T18:00:00Z",
+      "azimuth": 288.925635,
+      "altitude": -16.228664
+    }
+  ],
+  "moon_geo": [
+    {
+      "timestamp": "2026-01-03T06:00:00Z",
+      "fraction": 0.9981187,
+      "distance": 361901.5290833768
+    },
+    {
+      "timestamp": "2026-01-03T18:00:00Z",
+      "fraction": 0.9971866,
+      "distance": 363253.6512406138
+    },
+    {
+      "timestamp": "2026-03-20T06:00:00Z",
+      "fraction": 0.0193611,
+      "distance": 369598.5514422596
+    },
+    {
+      "timestamp": "2026-03-20T18:00:00Z",
+      "fraction": 0.038564799999999996,
+      "distance": 368500.36744289997
+    },
+    {
+      "timestamp": "2026-06-21T06:00:00Z",
+      "fraction": 0.4322553,
+      "distance": 384636.29484530876
+    },
+    {
+      "timestamp": "2026-06-21T18:00:00Z",
+      "fraction": 0.4843602,
+      "distance": 387537.4011717409
+    },
+    {
+      "timestamp": "2026-12-21T06:00:00Z",
+      "fraction": 0.8849203,
+      "distance": 365686.4102177279
+    },
+    {
+      "timestamp": "2026-12-21T18:00:00Z",
+      "fraction": 0.9197597000000001,
+      "distance": 363182.1401343545
+    }
+  ],
+  "solar_times": [
+    {
+      "date": "2026-12-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dawn",
+      "timestamp": "2026-12-21T05:17:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunrise",
+      "timestamp": "2026-12-21T05:56:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "solar_noon",
+      "timestamp": "2026-12-21T09:56:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunset",
+      "timestamp": "2026-12-21T13:56:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dusk",
+      "timestamp": "2026-12-21T14:35:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dawn",
+      "timestamp": "2026-03-20T03:29:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunrise",
+      "timestamp": "2026-03-20T04:01:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "solar_noon",
+      "timestamp": "2026-03-20T10:05:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunset",
+      "timestamp": "2026-03-20T16:11:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dusk",
+      "timestamp": "2026-03-20T16:43:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dawn",
+      "timestamp": "2026-01-03T05:20:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunrise",
+      "timestamp": "2026-01-03T05:58:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "solar_noon",
+      "timestamp": "2026-01-03T10:02:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunset",
+      "timestamp": "2026-01-03T14:07:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dusk",
+      "timestamp": "2026-01-03T14:45:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dawn",
+      "timestamp": "2026-06-21T01:01:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunrise",
+      "timestamp": "2026-06-21T01:46:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "solar_noon",
+      "timestamp": "2026-06-21T10:00:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "sunset",
+      "timestamp": "2026-06-21T18:13:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 50.45466,
+      "longitude": 30.5238,
+      "field": "dusk",
+      "timestamp": "2026-06-21T18:59:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "solar_noon",
+      "timestamp": "2026-12-21T03:52:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunset",
+      "timestamp": "2026-12-21T08:56:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dusk",
+      "timestamp": "2026-12-21T09:22:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dawn",
+      "timestamp": "2026-12-21T22:22:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunrise",
+      "timestamp": "2026-12-21T22:49:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "solar_noon",
+      "timestamp": "2026-03-20T04:02:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunset",
+      "timestamp": "2026-03-20T10:05:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dusk",
+      "timestamp": "2026-03-20T10:30:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dawn",
+      "timestamp": "2026-03-20T21:33:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunrise",
+      "timestamp": "2026-03-20T21:57:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "solar_noon",
+      "timestamp": "2026-01-03T03:59:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunset",
+      "timestamp": "2026-01-03T09:04:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dusk",
+      "timestamp": "2026-01-03T09:31:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dawn",
+      "timestamp": "2026-01-03T22:27:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunrise",
+      "timestamp": "2026-01-03T22:53:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "solar_noon",
+      "timestamp": "2026-06-21T03:56:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunset",
+      "timestamp": "2026-06-21T11:01:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dusk",
+      "timestamp": "2026-06-21T11:29:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "dawn",
+      "timestamp": "2026-06-21T20:23:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": 31.22222,
+      "longitude": 121.45806,
+      "field": "sunrise",
+      "timestamp": "2026-06-21T20:51:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "solar_noon",
+      "timestamp": "2026-12-21T02:18:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunset",
+      "timestamp": "2026-12-21T09:42:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dusk",
+      "timestamp": "2026-12-21T10:13:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dawn",
+      "timestamp": "2026-12-21T18:23:00Z"
+    },
+    {
+      "date": "2026-12-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunrise",
+      "timestamp": "2026-12-21T18:55:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "solar_noon",
+      "timestamp": "2026-03-20T02:28:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunset",
+      "timestamp": "2026-03-20T08:32:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dusk",
+      "timestamp": "2026-03-20T08:58:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dawn",
+      "timestamp": "2026-03-20T19:57:00Z"
+    },
+    {
+      "date": "2026-03-20",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunrise",
+      "timestamp": "2026-03-20T20:24:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "solar_noon",
+      "timestamp": "2026-01-03T02:24:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunset",
+      "timestamp": "2026-01-03T09:46:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dusk",
+      "timestamp": "2026-01-03T10:17:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dawn",
+      "timestamp": "2026-01-03T18:33:00Z"
+    },
+    {
+      "date": "2026-01-03",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunrise",
+      "timestamp": "2026-01-03T19:04:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "solar_noon",
+      "timestamp": "2026-06-21T02:22:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunset",
+      "timestamp": "2026-06-21T07:08:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dusk",
+      "timestamp": "2026-06-21T07:38:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "dawn",
+      "timestamp": "2026-06-21T21:06:00Z"
+    },
+    {
+      "date": "2026-06-21",
+      "latitude": -37.814,
+      "longitude": 144.96332,
+      "field": "sunrise",
+      "timestamp": "2026-06-21T21:36:00Z"
+    }
+  ],
+  "moon_phases": [
+    [
+      "2000-01-06T18:14Z",
+      0
+    ],
+    [
+      "2000-01-14T13:34Z",
+      0.25
+    ],
+    [
+      "2000-01-21T04:40Z",
+      0.5
+    ],
+    [
+      "2000-01-28T07:57Z",
+      0.75
+    ],
+    [
+      "2026-11-01T20:28Z",
+      0.75
+    ],
+    [
+      "2026-11-09T07:02Z",
+      0
+    ],
+    [
+      "2026-11-17T11:48Z",
+      0.25
+    ],
+    [
+      "2026-11-24T14:53Z",
+      0.5
+    ]
+  ]
+}

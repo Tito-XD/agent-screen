@@ -1,0 +1,67 @@
+{
+  "_fixture": "Synthetic offline example. This is not a live task or measured usage.",
+  "view": {
+    "mode": "work",
+    "now": 1796443200,
+    "timezone": "Asia/Shanghai",
+    "work_layout": "ribbon",
+    "has_active": true,
+    "source_fresh": true,
+    "statistics_live": false,
+    "holding_request": false,
+    "paused": false,
+    "pages": [
+      {
+        "source": "codex",
+        "session_id": "demo-eink-task",
+        "state": "working",
+        "title": "墨水屏离线演示",
+        "project": "demo",
+        "elapsed_seconds": 120,
+        "detail_kind": "step",
+        "detail": "检查静态布局",
+        "detail_id": "demo-step-2",
+        "progress": {
+          "kind": "plan",
+          "completed": 1,
+          "total": 3
+        }
+      }
+    ],
+    "presence": {
+      "available": true,
+      "locked": false,
+      "away": false,
+      "idle_seconds": 0
+    },
+    "stats": {
+      "completed_today": 0,
+      "today_seconds": 0,
+      "per_source": {}
+    },
+    "summary": {
+      "needs_you": 0,
+      "done": 0,
+      "away_seconds": 0
+    },
+    "metrics": {
+      "cpu": null,
+      "memory": null,
+      "history": []
+    },
+    "weather": {
+      "enabled": false,
+      "usable": false
+    }
+  },
+  "settings": {
+    "font_size": 76,
+    "show_title": true,
+    "animation": false,
+    "color_mode": "agent",
+    "work_theme": "classic",
+    "idle_theme": "clock"
+  },
+  "elapsed": 0,
+  "phase": 0
+}

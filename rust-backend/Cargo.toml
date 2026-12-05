@@ -1,0 +1,43 @@
+[package]
+name = "agent-screen"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+ab_glyph = "0.2"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+color_quant = "1"
+gif = "0.14"
+fs2 = "0.4"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+imageproc = { version = "0.25", default-features = false }
+libc = "0.2"
+plist = "1"
+regex = "1"
+rusqlite = "0.32"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+opt-level = 2
+debug = 0
+incremental = false
