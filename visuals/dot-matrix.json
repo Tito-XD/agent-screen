@@ -5,7 +5,23 @@
     "registry": "https://dotsengine.dev/r/dot-matrix.json",
     "retrieved": "2026-12-05",
     "registry_sha256": "d25a44febc00decaf339dc7680b03f0a57041a17fb5c4cf944c6aca3cafd9977",
-    "license": "MIT + Commons Clause; see licenses/LICENSE-DotsEngine.txt"
+    "license": "MIT + Commons Clause; see licenses/LICENSE-DotsEngine.txt",
+    "examples": [
+      {
+        "name": "Agent Status",
+        "page": "https://dotsengine.dev/",
+        "component": "agent-run-widget-CkcZH-jm.js",
+        "sha256": "5fa57416c40c8d602347e2e53d55ba90744531646e6d1af1c0ac6281988967fc",
+        "url": "https://dotsengine.dev/assets/agent-run-widget-CkcZH-jm.js"
+      },
+      {
+        "name": "Thinking",
+        "page": "https://dotsengine.dev/",
+        "component": "thinking-orb-widget-7b4pM4zW.js",
+        "sha256": "28f09dc552c451c7f18145ed19920634fab2a9b4e844c0105dd600714449af8a",
+        "url": "https://dotsengine.dev/assets/thinking-orb-widget-7b4pM4zW.js"
+      }
+    ]
   },
   "font": {
     "width": 5,
@@ -121,52 +137,114 @@
       ]
     }
   },
-  "orbit": {
-    "grid": 9,
-    "spots": 2,
-    "spot_radius": 0.17,
-    "orbit_radius": 0.62,
-    "trail_length": 0.3,
-    "trail_samples": 8,
-    "trail_decay": 1.6,
-    "upstream_duration_ms": 1400
-  },
   "animation": {
-    "grid": 9,
-    "extent": 28.0,
-    "dot_radius": 2.4,
+    "dot_fill": 0.7,
     "base_light": 0.1,
-    "period_seconds": 2.88,
-    "frames": 36,
+    "period_seconds": 3.2,
+    "frames": 40,
     "static_phase": 0.25
   },
-  "breathe": {
+  "agent_status": {
+    "grid": 13,
+    "states": {
+      "working": "metaballs",
+      "approval": "breathe",
+      "question": "breathe",
+      "waiting": "breathe",
+      "done": "check",
+      "error": "cross"
+    },
+    "upstream_grid": 5
+  },
+  "thinking": {
+    "grid": 13,
+    "pattern": "metaballs",
+    "upstream_grid": 13
+  },
+  "metaballs": {
+    "blend": 0.42,
+    "glow": 0.6,
+    "bold": 0.25,
+    "upstream_duration_ms": 3200,
+    "balls": [
+      {
+        "radius": 0.26,
+        "x_amplitude": 0.45,
+        "x_frequency": 1.0,
+        "x_cos": false,
+        "y_amplitude": 0.32,
+        "y_frequency": 2.0,
+        "y_cos": true
+      },
+      {
+        "radius": 0.22,
+        "x_amplitude": 0.5,
+        "x_frequency": 1.0,
+        "x_cos": true,
+        "y_amplitude": 0.45,
+        "y_frequency": 1.0,
+        "y_cos": false
+      },
+      {
+        "radius": 0.2,
+        "x_amplitude": 0.35,
+        "x_frequency": -2.0,
+        "x_cos": false,
+        "y_amplitude": 0.5,
+        "y_frequency": -1.0,
+        "y_cos": true
+      }
+    ]
+  },
+  "waiting": {
     "min_radius": 0.22,
     "radius_range": 0.4,
     "min_light": 0.45,
     "light_range": 0.55,
+    "glow": 1.2,
+    "bold": 0.25,
     "upstream_duration_ms": 2400
   },
-  "ripple": {
-    "frequency": 9.0,
-    "cycles": 2.0,
-    "decay": 1.4,
-    "gain": 1.8,
-    "upstream_duration_ms": 2000
-  },
-  "wave": {
-    "amplitude": 0.7,
-    "frequency": 2.6,
-    "half_width": 0.1125,
-    "upstream_duration_ms": 1800
-  },
-  "weave": {
-    "amplitude": 0.7,
-    "frequency": 2.6,
-    "half_width": 0.075,
-    "depth_base": 0.55,
-    "depth_range": 0.45,
-    "upstream_pattern": "helix",
-    "upstream_duration_ms": 2000
+  "results": {
+    "width": 0.27,
+    "glow": 0.5,
+    "bold": 0.25,
+    "check_light": 0.92,
+    "check": [
+      [
+        -0.58,
+        0.02
+      ],
+      [
+        -0.16,
+        0.44
+      ],
+      [
+        0.6,
+        -0.42
+      ]
+    ],
+    "cross": [
+      [
+        [
+          -0.5,
+          -0.5
+        ],
+        [
+          0.5,
+          0.5
+        ]
+      ],
+      [
+        [
+          0.5,
+          -0.5
+        ],
+        [
+          -0.5,
+          0.5
+        ]
+      ]
+    ]
   }
 }

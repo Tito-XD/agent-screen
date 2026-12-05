@@ -1,5 +1,6 @@
 """Inspect decoded carousel timelines without contacting a display."""
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,7 +31,7 @@ class NativeCarouselTests(unittest.TestCase):
         self.assertEqual(info["transport"], "native")
         self.assertEqual(info["session_keys"], [["codex", "a", "working"], ["workbuddy", "b", "working"]])
         self.assertEqual(info["hold_ms"], 30000)
-        self.assertEqual(info["dot_cycle_ms"], 2880)
+        self.assertEqual(info["dot_cycle_ms"], 3200)
         self.assertEqual(info["page_frame_counts"], [379, 379])
         self.assertEqual(info["frames"], 758)
         self.assertEqual(info["loop"], 0)
@@ -53,16 +54,22 @@ class NativeCarouselTests(unittest.TestCase):
                 current = image.convert("RGB")
                 difference = ImageChops.difference(current, previous)
                 box = difference.getbbox()
-                # Breathing naturally pauses at its extrema after quantization.
+                # A fixed dot grid can repeat individual quantized frames.
                 # A cycle must keep moving, but individual frames may repeat.
                 if box:
                     self.assertGreaterEqual(box[0], 152)
                     self.assertGreaterEqual(box[1], 104)
                     self.assertLessEqual(box[2], 216)
                     self.assertLessEqual(box[3], 168)
-                    self.assertLess(len(encode_patch(current, box)), 2500)
+                    # The dense grid has more short color runs than the old
+                    # 5-by-5 grid, but still costs less than a raw RGB565 tile.
+                    payload = encode_patch(current, box)
+                    self.assertEqual(payload[:4], b"ASR2")
+                    self.assertEqual(struct.unpack(">HHHH", payload[4:12]),
+                                     (box[0], box[1], box[2] - box[0], box[3] - box[1]))
+                    self.assertLess(len(payload) - 12, 64 * 64 * 2)
                 cycle.add(current.tobytes())
-                if index % 36 == 0:
+                if index % carousel.NATIVE_DOT_FRAMES == 0:
                     self.assertIsNone(ImageChops.difference(current, first).getbbox())
                     self.assertGreater(len(cycle), 8)
                     cycle = {current.tobytes()}
@@ -104,7 +111,7 @@ class NativeCarouselTests(unittest.TestCase):
                    for index, source in enumerate(sources)]
         with patch.object(carousel, "_animated_dots", wraps=carousel._animated_dots) as dots:
             path = carousel.render_carousel(screens, self.root / "native-six.gif", max_bytes=None)
-        self.assertLessEqual(dots.call_count, 36 * 6)
+        self.assertLessEqual(dots.call_count, carousel.NATIVE_DOT_FRAMES * 6)
         info = carousel.carousel_info(path)
         self.assertEqual(info["pages"], 6)
         self.assertEqual(info["frames"], 6 * 379)

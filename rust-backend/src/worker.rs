@@ -1049,7 +1049,12 @@ pub fn small_animation(root: &Path, v: &Value, s: &Value) -> Result<(Vec<u8>, us
     let candidates: Vec<(usize, u16, usize)> = if !animated {
         vec![(1, 160, 64)]
     } else if classic {
-        vec![(36, 80, 64), (24, 120, 48)]
+        let count = render::dot_frame_count();
+        let period_ms = (render::dot_period_seconds() * 1000.).round() as u16;
+        vec![
+            (count, period_ms / count as u16, 64),
+            (count / 2, period_ms / (count / 2) as u16, 48),
+        ]
     } else if theme == "clock" {
         vec![(60, 1000, 64), (60, 1000, 32), (60, 1000, 16)]
     } else {
@@ -1370,7 +1375,7 @@ fn run_small(root: &Path) -> Result<()> {
                 brightness = target;
             }
             let period = if v["work_theme"] == "classic" {
-                2.88
+                render::dot_period_seconds()
             } else {
                 3.36
             };
@@ -1581,7 +1586,7 @@ pub fn preview_themes(root: &Path) -> Result<Value> {
         let image = render::render_small(root, &view, &settings, 0., 0.)?.image;
         let path = root.join(format!("previews/themes/classic-{pattern}.png"));
         png(&path, &image)?;
-        if pattern == "breathe" {
+        if pattern == "agent_status" {
             png(&root.join("previews/themes/classic.png"), &image)?;
         }
         paths.push(path);
@@ -1598,6 +1603,36 @@ pub fn preview_themes(root: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn selected_example_gifs_keep_the_full_cycle_within_stock_device_budget() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let view = json!({"mode":"work", "work_theme":"classic", "source_fresh":true,
+            "now":1794137640.0,
+            "pages":[{"source":"codex", "state":"working", "session_id":"example", "title":"Agent Screen"}]});
+        for pattern in common::DOT_PATTERNS {
+            let settings = json!({"animation":true,"dot_pattern":pattern});
+            let (bytes, shown) = small_animation(root, &view, &settings).unwrap();
+            assert_eq!(shown, 1);
+            assert!(
+                bytes.len() <= 50000,
+                "{pattern} exceeds the stock GIF budget"
+            );
+            let mut decoder = gif::DecodeOptions::new()
+                .read_info(std::io::Cursor::new(&bytes))
+                .unwrap();
+            let mut frames = 0;
+            let mut duration_ms = 0u64;
+            while let Some(frame) = decoder.read_next_frame().unwrap() {
+                frames += 1;
+                duration_ms += u64::from(frame.delay) * 10;
+            }
+            assert!(frames > 1, "{pattern} silently became a still image");
+            assert_eq!(
+                duration_ms, 3200,
+                "{pattern} changed loop timing while fitting"
+            );
+        }
+    }
+    #[test]
     fn theme_previews_replace_legacy_clock_without_changing_settings_or_pet() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let root = tempfile::tempdir().unwrap();
@@ -1610,7 +1645,7 @@ mod tests {
         fs::write(dir.join("pet.png"), b"preserved pet preview").unwrap();
         let result = preview_themes(root.path()).unwrap();
         let paths = result["previews"].as_array().unwrap();
-        assert_eq!(paths.len(), 6);
+        assert_eq!(paths.len(), 3);
         assert!(paths
             .iter()
             .any(|value| string(value).ends_with("/clock.png")));
@@ -1621,7 +1656,7 @@ mod tests {
         }
         assert_eq!(
             fs::read(dir.join("classic.png")).unwrap(),
-            fs::read(dir.join("classic-breathe.png")).unwrap()
+            fs::read(dir.join("classic-agent_status.png")).unwrap()
         );
         assert_eq!(
             fs::read(dir.join("pet.png")).unwrap(),
@@ -1857,7 +1892,7 @@ mod tests {
         assert!(!policy(&view).clock);
         let before_small = small_signature(&view, &settings);
         let before_gate = signatures(root, &view, &settings, 0.).unwrap().0;
-        settings["dot_pattern"] = json!("weave");
+        settings["dot_pattern"] = json!("thinking");
         let after_gate = signatures(root, &view, &settings, 0.).unwrap().0;
         assert_ne!(before_small, small_signature(&view, &settings));
         assert_ne!(before_gate[0], after_gate[0]);

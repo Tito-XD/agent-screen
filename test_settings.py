@@ -53,7 +53,7 @@ class ThemeMigrationTests(unittest.TestCase):
     def test_missing_pattern_defaults_without_resetting_other_preferences(self):
         legacy = {"brightness": 166, "font_size": 70, "idle_theme": "pet", "animation": False}
         value = settings.validate(legacy)
-        self.assertEqual(value["dot_pattern"], "breathe")
+        self.assertEqual(value["dot_pattern"], "agent_status")
         self.assertEqual({key: value[key] for key in legacy}, legacy)
         self.assertNotIn("dot_pattern", legacy)
 
@@ -68,12 +68,12 @@ class ThemeMigrationTests(unittest.TestCase):
         self.assertEqual(len(signatures), len(settings.DOT_PATTERNS))
 
     def test_invalid_pattern_is_rejected(self):
-        for pattern in ("missing", "", None, False, [], {}):
+        for pattern in ("missing", "", None, False, [], {}, "breathe", "ripple", "wave", "weave", "orbit"):
             with self.subTest(pattern=pattern), self.assertRaisesRegex(ValueError, "点阵动画无效"):
                 settings.validate({"dot_pattern": pattern})
 
     def test_load_recovers_unknown_pattern_without_rewriting_file(self):
-        for pattern in ("missing", None):
+        for pattern in ("missing", None, "breathe", "ripple", "wave", "weave", "orbit"):
             with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "settings.json"
                 original = json.dumps({"dot_pattern": pattern, "brightness": 166, "idle_theme": "pet"})
@@ -81,7 +81,7 @@ class ThemeMigrationTests(unittest.TestCase):
                 with patch.object(settings, "SETTINGS_PATH", path):
                     recovered = settings.load_settings()
                 self.assertEqual((recovered["dot_pattern"], recovered["brightness"], recovered["idle_theme"]),
-                                 ("breathe", 166, "pet"))
+                                 ("agent_status", 166, "pet"))
                 self.assertEqual(path.read_text(), original)
 
 

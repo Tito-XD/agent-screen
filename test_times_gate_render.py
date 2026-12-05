@@ -91,6 +91,32 @@ class TimesGateRenderTests(unittest.TestCase):
         self.assertIsNotNone(ImageChops.difference(first[0]["image"], later[0]["image"]).getbbox())
         self.assertIsNone(ImageChops.difference(first[2]["image"], later[2]["image"]).getbbox())
 
+    def test_activity_status_prioritizes_real_requests_and_keeps_results_still(self):
+        def tile(states, phase=0, pattern="agent_status"):
+            view = self.view()
+            view["_phase"] = phase
+            view["pages"] = [dict(view["pages"][0], state=state) for state in states]
+            return renderer.render_panels(view, {"dot_pattern": pattern}, 0)[1]["image"].crop((26, 24, 102, 100)).tobytes()
+        self.assertEqual(tile(["working", "question", "error"]), tile(["error"]))
+        self.assertEqual(tile(["working", "question"]), tile(["question"]))
+        self.assertNotEqual(tile(["working"]), tile(["question"]))
+        for state in ("done", "error"):
+            self.assertEqual(tile([state], 0), tile([state], .5))
+        self.assertNotEqual(tile(["done"]), tile(["idle"]))
+        self.assertEqual(tile(["done"], pattern="thinking"), tile(["idle"], pattern="thinking"))
+
+    def test_done_activity_keeps_agent_and_custom_colors(self):
+        def tile(source, settings=None):
+            view = self.view()
+            view["pages"] = [dict(view["pages"][0], source=source, state="done")]
+            return renderer.render_panels(view, settings or {}, 0)[1]["image"].crop((26, 24, 102, 100)).tobytes()
+        codex = tile("codex")
+        self.assertNotEqual(codex, tile("claude"))
+        custom = {"color_mode": "custom", "custom_color": "#12AB34"}
+        self.assertNotEqual(codex, tile("codex", custom))
+        self.assertEqual(tile("codex", custom), tile("claude", custom))
+        self.assertEqual(codex, tile("codex", {"color_mode": "custom", "custom_color": "invalid"}))
+
     def test_every_pattern_freezes_even_with_an_explicit_phase(self):
         view = self.view()
         for pattern in DOT_PATTERNS:
@@ -101,13 +127,17 @@ class TimesGateRenderTests(unittest.TestCase):
                 for index in (0, 1):
                     self.assertEqual(first[index]["image"].tobytes(), later[index]["image"].tobytes())
 
-    def test_pattern_selection_reaches_task_and_activity(self):
+    def test_modes_share_working_motion_and_only_status_shows_real_outcomes(self):
         view = self.view()
         choices = [renderer.render_panels(view, {"dot_pattern": pattern}, 0) for pattern in DOT_PATTERNS]
-        for index in (0, 1):
-            self.assertEqual(len({panels[index]["image"].tobytes() for panels in choices}), len(DOT_PATTERNS))
-        for index in (2, 3, 4):
-            self.assertEqual(len({panels[index]["image"].tobytes() for panels in choices}), 1)
+        for index in range(5):
+            self.assertEqual(choices[0][index]["image"].tobytes(), choices[1][index]["image"].tobytes())
+        for state in ("question", "error", "done"):
+            view["pages"] = [dict(view["pages"][0], state=state)]
+            choices = [renderer.render_panels(view, {"dot_pattern": pattern}, 0) for pattern in DOT_PATTERNS]
+            self.assertNotEqual(choices[0][1]["image"].tobytes(), choices[1][1]["image"].tobytes())
+            for index in (0, 2, 3, 4):
+                self.assertEqual(choices[0][index]["image"].tobytes(), choices[1][index]["image"].tobytes())
 
 
 if __name__ == "__main__":

@@ -80,7 +80,7 @@ pub fn string(value: &Value) -> &str {
 
 pub fn settings(root: &Path) -> Value {
     let mut settings = json!({"font_size":76,"brightness":191,"show_title":true,"animation":true,
-        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock","dot_pattern":"breathe"});
+        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock","dot_pattern":"agent_status"});
     if let Some(values) = read_json(root.join("runtime/settings.json")).as_object() {
         for (key, value) in values {
             settings[key] = value.clone();
@@ -92,7 +92,7 @@ pub fn settings(root: &Path) -> Value {
     settings
 }
 
-pub const DOT_PATTERNS: [&str; 5] = ["breathe", "ripple", "wave", "weave", "orbit"];
+pub const DOT_PATTERNS: [&str; 2] = ["agent_status", "thinking"];
 
 /// Reading old or externally edited settings is safe; control updates still
 /// validate the requested ID before saving it.
@@ -101,7 +101,7 @@ pub fn dot_pattern(value: &str) -> &'static str {
         .iter()
         .copied()
         .find(|candidate| *candidate == value)
-        .unwrap_or("breathe")
+        .unwrap_or("agent_status")
 }
 
 /// Normalize only known retired IDs before validating a settings update.
@@ -158,7 +158,7 @@ mod tests {
             assert_eq!(loaded["idle_theme"], "clock");
             assert_eq!(loaded["brightness"], 73);
             assert_eq!(loaded["show_title"], false);
-            assert_eq!(loaded["dot_pattern"], "breathe");
+            assert_eq!(loaded["dot_pattern"], "agent_status");
             assert_eq!(read_json(&path), original);
         }
         for idle in ["clock", "system", "sky", "pet"] {
@@ -181,10 +181,24 @@ mod tests {
             assert_eq!(loaded["brightness"], 73);
             assert_eq!(loaded["animation"], false);
         }
-        for value in [json!(null), json!("unknown"), json!(7)] {
-            write_json(&path, &json!({"dot_pattern":value})).unwrap();
-            assert_eq!(settings(root.path())["dot_pattern"], "breathe");
-            assert_eq!(read_json(&path)["dot_pattern"], value);
+        for value in [
+            json!(null),
+            json!("unknown"),
+            json!(7),
+            json!("breathe"),
+            json!("ripple"),
+            json!("wave"),
+            json!("weave"),
+            json!("orbit"),
+        ] {
+            let original =
+                json!({"dot_pattern":value,"brightness":73,"idle_theme":"pet","animation":false});
+            write_json(&path, &original).unwrap();
+            assert_eq!(settings(root.path())["dot_pattern"], "agent_status");
+            assert_eq!(read_json(&path), original);
+            assert_eq!(settings(root.path())["brightness"], 73);
+            assert_eq!(settings(root.path())["idle_theme"], "pet");
+            assert_eq!(settings(root.path())["animation"], false);
         }
     }
 }

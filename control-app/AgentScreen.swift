@@ -9,7 +9,7 @@ private struct DisplaySettings: Codable {
     var color_mode = "agent"
     var custom_color = "#FFFFFF"
     var work_theme = "classic"
-    var dot_pattern = "breathe"
+    var dot_pattern = "agent_status"
     var idle_theme = "clock"
 }
 
@@ -307,7 +307,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let dotPattern = NSPopUpButton(frame: .zero, pullsDown: false)
     private let idleTheme = NSPopUpButton(frame: .zero, pullsDown: false)
     private let petPicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let dotPatternValues = ["breathe", "ripple", "wave", "weave", "orbit"]
+    private let dotPatternValues = ["agent_status", "thinking"]
     private let idleThemeValues = ["clock", "system", "sky", "pet"]
     private let weatherToggle = NSButton(checkboxWithTitle: "天气反馈", target: nil, action: nil)
     private let weatherCityLabel = NSTextField(labelWithString: "武汉")
@@ -846,7 +846,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let weather = makeWeatherCard()
         let divider = separator()
         content.addArrangedSubview(controls)
-        dotPattern.addItems(withTitles: ["呼吸", "涟漪", "波浪", "交织", "轨道"])
+        dotPattern.addItems(withTitles: ["Agent Status", "Thinking"])
         dotPattern.target = self
         dotPattern.action = #selector(settingsChanged(_:))
         dotPattern.setAccessibilityLabel("工作点阵动效")
@@ -1631,7 +1631,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let pattern = dotPatternValues[max(0, min(dotPatternValues.count - 1, dotPattern.indexOfSelectedItem))]
         workThumbnail.image = NSImage(contentsOf: root.appendingPathComponent("classic-\(pattern).png"))
             ?? NSImage(contentsOf: root.appendingPathComponent("classic.png"))
-        workThumbnail.setAccessibilityLabel((dotPattern.titleOfSelectedItem ?? "呼吸") + "动效预览")
+        workThumbnail.setAccessibilityLabel((dotPattern.titleOfSelectedItem ?? "Agent Status") + "动效预览")
         workPlaceholder.isHidden = workThumbnail.image != nil
 
         let index = max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))
@@ -1760,7 +1760,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         titleToggle.state = value["show_title"] as? Bool == false ? .off : .on
         animationToggle.state = value["animation"] as? Bool == false ? .off : .on
         colorMode.selectItem(at: value["color_mode"] as? String == "custom" ? 1 : 0)
-        dotPattern.selectItem(at: dotPatternValues.firstIndex(of: value["dot_pattern"] as? String ?? "breathe") ?? 0)
+        dotPattern.selectItem(at: dotPatternValues.firstIndex(of: value["dot_pattern"] as? String ?? "agent_status") ?? 0)
         idleTheme.selectItem(at: idleThemeValues.firstIndex(of: value["idle_theme"] as? String ?? "clock") ?? 0)
         if let hex = value["custom_color"] as? String, hex.count == 7,
            let number = UInt32(hex.dropFirst(), radix: 16) {

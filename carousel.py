@@ -169,7 +169,7 @@ def _encode(pages, indexed, palette, fixed, steps, info):
 
 
 def _native_encode(pages, screens, foregrounds, options):
-    """Reuse 36 encoded dot deltas per brand throughout each 30-second hold."""
+    """Reuse one cycle of encoded dot deltas per brand throughout each 30-second hold."""
     animated = [options["animation"] and screen.get("state") == "working" for screen in screens]
     active_colors = list(dict.fromkeys(color for color, moving in zip(foregrounds, animated) if moving))
     ramps = []
@@ -205,7 +205,7 @@ def _native_encode(pages, screens, foregrounds, options):
         patch.paste(255, (0, 0), unchanged)
         return encode(patch, (origin[0] + box[0], origin[1] + box[1]), transparent=True)
 
-    # Keep one tiny GIF block for each transition in the 2.88-second cycle.
+    # Keep one tiny GIF block for each transition in the shared animation cycle.
     # Repeating a cycle copies bytes, rather than rendering/quantizing again.
     cycles = {color: [delta(frames[(phase - 1) % NATIVE_DOT_FRAMES], frames[phase], (152, 104))
                       for phase in range(NATIVE_DOT_FRAMES)] for color, frames in tiles.items()}

@@ -2,21 +2,24 @@
 
 工作状态使用可选的循环点阵动效；时钟数字统一为 5×7 圆点。工作页保留真实状态、任务标题、请求详情与步骤，中文仍使用 MiSans。SmallTV 的双行时钟、Times Gate 的五屏时钟和固件离线时钟使用同一份数字字形。
 
-| 动效 | `dot_pattern` | 运动 |
+| 动效 | `dot_pattern` | 点阵 |
 | --- | --- | --- |
-| 呼吸（默认） | `breathe` | 点阵整体柔和起伏 |
-| 涟漪 | `ripple` | 圆形波纹连续扩散 |
-| 波浪 | `wave` | 横向波形上下起伏 |
-| 交织 | `weave` | 两组波形交替穿行 |
-| 轨道 | `orbit` | 亮点沿轨道循环 |
+| Agent Status（默认） | `agent_status` | 13×13 圆形网格，137 个圆点 |
+| Thinking | `thinking` | 13×13 圆形网格，137 个圆点 |
 
-App 的“工作时”菜单选择动效，并显示对应缩略图；“点阵动画”仍控制是否播放。未知或缺失的 `dot_pattern` 回退为 `breathe`，不重置其他显示设置。
+App 的“工作时”菜单仅保留这两个示例；“点阵动画”控制是否播放。旧版五项选择、未知或缺失字段均在读取时回退为 `agent_status`，其余偏好保留。写入接口只接受当前两个标识。
+
+工作中的两个示例使用相同的 Metaballs 融合动画；Agent Status 还会按真实状态选择图案。Metaballs 采用官网公式：三个圆形融合、分离，按设备展示需要统一使用 13×13 圆形网格，保留官网运动规律和点间距比例；SmallTV 原生循环为 3.2 秒、40 帧。Agent Status 在有空间的 Times Gate 活动页按真实状态显示等待、完成或错误标记，完成和错误保持终态。工作卡的请求正文和大字状态布局不因图标而挤压。
+
+官网演示按时间轮播搜索、阅读、工具、写作、完成等虚拟状态。本项目不复制该轮播：当前采集器未区分这些工作子状态时，使用其 thinking 图案，不推断具体动作或完成情况。
+
+![合成状态示例：工作中、等待、完成、错误](images/dot-states.png)
 
 ## 来源
 
-五种点阵动效、圆形点阵取样与 5×7 数字改编自 [Dots Engine](https://dotsengine.dev/)，原生移植到 Rust/Python。没有在设备或 App 中引入 React、浏览器或远程脚本。上游下载来源、日期和 registry SHA-256 在 [`visuals/dot-matrix.json`](../visuals/dot-matrix.json)。
+改编自 [Dots Engine 首页](https://dotsengine.dev/) 的 Agent Status 和 Thinking 两个实际示例，以及共享 5×7 数字。具体组件 URL、registry 来源与 SHA-256 记录在 [`visuals/dot-matrix.json`](../visuals/dot-matrix.json)。原生移植使用 Metaballs 的平滑融合、Breathe 等待图案和 Check/Cross 终态；没有引入 React 或远程脚本。设备保留自己的局部刷新与画面切换，不照搬网页状态切换计时。
 
-具体采用上游 `dot-matrix-patterns.ts` 的 Breathe、Ripple、Wave、Helix 和 Orbit 数学公式（Helix 在界面中名为“交织”）、`dot-matrix-compile.ts` 的 paint/trail 取样、`dot-matrix-lattice.ts` 的圆形网格，以及 `dot-matrix-font.ts` 的数字、冒号和连字符。未复制整套引擎。显示尺寸、9×9 实心圆点、背景色、亮度和缓存由本项目适配；SmallTV 原生循环为 36 帧、2.88 秒，Times Gate 保留已有设备帧数与播放间隔限制；静态与缩略图使用四分之一周期的代表画面。
+官网 Agent Status 徽标使用 5×5 网格，设备版与 Thinking 统一为 13×13；融合与状态图案的计算规律保持不变。圆点尺寸随网格变化，亮度底色、颜色仍适配原设备和用户设置。关闭动画及缩略图使用固定代表帧；Times Gate 保留已有帧数和播放间隔约束。
 
 这些部分适用 [MIT + Commons Clause 及上游补充许可](../licenses/LICENSE-DotsEngine.txt)，允许放在公开仓库和应用中，但不是纯 MIT 或 OSI 开源许可。项目其余原创代码和第三方素材各自的许可保持有效。
 

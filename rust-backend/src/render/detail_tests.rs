@@ -529,7 +529,14 @@ fn export_detail_review_and_demo() {
         for tick in 0..(duration / 0.08) as usize {
             let target = text_reveal_target(&root(), &v, &settings, clock).unwrap();
             reveal.apply(&mut v, target, clock, true);
-            let p = render_small(&root(), &v, &settings, clock, (clock % 2.88) / 2.88).unwrap();
+            let p = render_small(
+                &root(),
+                &v,
+                &settings,
+                clock,
+                (clock % dot_period_seconds()) / dot_period_seconds(),
+            )
+            .unwrap();
             let transition = previous
                 .as_ref()
                 .is_some_and(|old| old.meta["transition_key"] != p.meta["transition_key"]);

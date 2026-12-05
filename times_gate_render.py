@@ -156,7 +156,7 @@ def _task(view, settings, elapsed):
         _text(image, word, (7, 32 + index * 33), size, FIRST_LINE if index == 0 else foreground, weight="bold")
     if state == "working":
         phase = _phase(view, elapsed, True) if settings.get("animation", True) else static_phase()
-        tile = _dot_tile(foreground, phase * 12, settings.get("dot_pattern", "breathe")).resize((30, 30), Image.Resampling.LANCZOS)
+        tile = _dot_tile(foreground, phase * 12, settings.get("dot_pattern", "agent_status")).resize((30, 30), Image.Resampling.LANCZOS)
         image.paste(tile, (88, 58))
     title = str(page.get("title") or page.get("project") or "")
     title_pages = _title_pages(title)
@@ -190,13 +190,21 @@ def _activity(view, settings, elapsed, animated):
     active = [page for page in pages if page.get("state") in ("working", "approval", "question", "error")]
     working = sum(page.get("state") == "working" for page in active)
     needs = sum(page.get("state") in ("approval", "question", "error") for page in active)
-    color = ORANGE if needs else (identity(active[0].get("source"))[1] if active else MUTED)
+    color_page = active[0] if active else (pages[0] if view.get("mode") == "work" and pages else None)
+    color = ORANGE if needs else (identity(color_page.get("source"))[1] if color_page else MUTED)
+    if not needs and color_page and settings.get("color_mode") == "custom":
+        try:
+            color = ImageColor.getrgb(settings.get("custom_color", FIRST_LINE))
+        except (TypeError, ValueError):
+            pass
     _text(image, "{} 工作中".format(working), (7, 6), 12)
     if needs:
         _right(image, "{} !".format(needs), 6, 12, ORANGE)
     phase = _phase(view, elapsed, True) if animated else static_phase()
-    tile = animation_tile(color, phase, size=76, active=working > 0,
-                          pattern=settings.get("dot_pattern", "breathe"))
+    state = next((state for state in ("error", "approval", "question", "working", "done")
+                  if any(page.get("state") == state for page in pages)), "idle")
+    tile = animation_tile(color, phase, size=76, state=state,
+                          pattern=settings.get("dot_pattern", "agent_status"))
     image.paste(tile, (26, 24))
     sources = list(dict.fromkeys(str(page.get("source", "")) for page in active if page.get("source")))[:6]
     for index, source in enumerate(sources):

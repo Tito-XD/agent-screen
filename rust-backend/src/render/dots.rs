@@ -8,64 +8,70 @@ use serde::Deserialize;
 struct Definition {
     font: DotFont,
     animation: Animation,
-    breathe: Breathe,
-    ripple: Ripple,
-    wave: Wave,
-    weave: Weave,
-    orbit: Orbit,
+    agent_status: AgentStatus,
+    thinking: Thinking,
+    metaballs: Metaballs,
+    waiting: Waiting,
+    results: Results,
 }
 #[derive(Deserialize)]
 struct Animation {
-    grid: usize,
-    extent: f64,
-    dot_radius: f64,
+    dot_fill: f64,
     base_light: f64,
+    period_seconds: f64,
     frames: usize,
     static_phase: f64,
 }
 #[derive(Deserialize)]
-struct Breathe {
+struct AgentStatus {
+    grid: usize,
+    states: HashMap<String, String>,
+}
+#[derive(Deserialize)]
+struct Thinking {
+    grid: usize,
+    pattern: String,
+}
+#[derive(Deserialize)]
+struct Metaballs {
+    blend: f64,
+    glow: f64,
+    bold: f64,
+    balls: Vec<Ball>,
+}
+#[derive(Deserialize)]
+struct Ball {
+    radius: f64,
+    x_amplitude: f64,
+    x_frequency: f64,
+    x_cos: bool,
+    y_amplitude: f64,
+    y_frequency: f64,
+    y_cos: bool,
+}
+#[derive(Deserialize)]
+struct Waiting {
     min_radius: f64,
     radius_range: f64,
     min_light: f64,
     light_range: f64,
+    glow: f64,
+    bold: f64,
 }
 #[derive(Deserialize)]
-struct Ripple {
-    frequency: f64,
-    cycles: f64,
-    decay: f64,
-    gain: f64,
-}
-#[derive(Deserialize)]
-struct Wave {
-    amplitude: f64,
-    frequency: f64,
-    half_width: f64,
-}
-#[derive(Deserialize)]
-struct Weave {
-    amplitude: f64,
-    frequency: f64,
-    half_width: f64,
-    depth_base: f64,
-    depth_range: f64,
+struct Results {
+    width: f64,
+    glow: f64,
+    bold: f64,
+    check_light: f64,
+    check: Vec<[f64; 2]>,
+    cross: Vec<[[f64; 2]; 2]>,
 }
 #[derive(Deserialize)]
 struct DotFont {
     width: usize,
     height: usize,
     glyphs: HashMap<char, Vec<String>>,
-}
-#[derive(Deserialize)]
-struct Orbit {
-    grid: usize,
-    spots: usize,
-    spot_radius: f64,
-    orbit_radius: f64,
-    trail_length: f64,
-    trail_samples: usize,
-    trail_decay: f64,
 }
 fn definition() -> &'static Definition {
     static DATA: OnceLock<Definition> = OnceLock::new();
@@ -141,106 +147,158 @@ pub(super) fn seconds(c: &mut Canvas<'_>, now: f64, center: (f64, f64), radius: 
     );
 }
 
-fn orbit_light(u: f64, v: f64, phase: f64) -> f64 {
-    let orbit = &definition().orbit;
-    let unit = 2. / (orbit.grid - 1) as f64;
-    let mut light: f64 = 0.;
-    for step in 0..=orbit.trail_samples {
-        let t =
-            (phase - orbit.trail_length * step as f64 / orbit.trail_samples as f64).rem_euclid(1.);
-        let weight = (1. - step as f64 / (orbit.trail_samples + 1) as f64).powf(orbit.trail_decay);
-        for spot in 0..orbit.spots {
-            let angle = t * TAU + spot as f64 * TAU / orbit.spots as f64;
-            let x = angle.sin() * orbit.orbit_radius;
-            let y = -angle.cos() * orbit.orbit_radius;
-            let sdf = (u - x).hypot(v - y) - orbit.spot_radius;
-            // Dots Engine paint defaults: bold .25, no halo. The native
-            // display uses the same lattice-normalized signed-distance fill.
-            let fill = (0.75 - sdf / unit).clamp(0., 1.);
-            light = light.max(fill * weight);
+/// Resolve only observed application states. The homepage's timed demo
+/// sequence is deliberately not an input to the production renderer.
+pub(super) fn scene(pattern: &str, state: &str) -> &'static str {
+    let name = if pattern == "thinking" {
+        if state != "working" {
+            return "inactive";
         }
+        definition().thinking.pattern.as_str()
+    } else {
+        definition()
+            .agent_status
+            .states
+            .get(state)
+            .map(String::as_str)
+            .unwrap_or("inactive")
+    };
+    match name {
+        "metaballs" => "metaballs",
+        "breathe" => "breathe",
+        "check" => "check",
+        "cross" => "cross",
+        _ => "inactive",
     }
-    light
 }
-
-fn coverage(distance: f64) -> f64 {
-    let unit = 2. / (definition().animation.grid - 1) as f64;
-    (0.75 - distance / unit).clamp(0., 1.)
+fn grid(pattern: &str) -> usize {
+    if pattern == "thinking" {
+        definition().thinking.grid
+    } else {
+        definition().agent_status.grid
+    }
 }
-
-fn light(pattern: &str, u: f64, v: f64, phase: f64) -> f64 {
-    let phase = phase.rem_euclid(1.);
-    let radius = u.hypot(v);
-    match pattern {
+fn paint(sdf: f64, unit: f64, glow: f64, bold: f64, level: f64) -> f64 {
+    let distance = sdf / unit - bold;
+    let fill = (0.5 - distance).clamp(0., 1.);
+    let halo = if glow > 0. && distance > 0. {
+        (-distance / glow).exp() * 0.45
+    } else {
+        0.
+    };
+    fill.max(halo) * level
+}
+fn smooth_min(a: f64, b: f64, soft: f64) -> f64 {
+    let h = (0.5 + 0.5 * (b - a) / soft.max(1e-6)).clamp(0., 1.);
+    b + (a - b) * h - soft * h * (1. - h)
+}
+fn segment_distance(u: f64, v: f64, a: [f64; 2], b: [f64; 2]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let t = (((u - a[0]) * dx + (v - a[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0., 1.);
+    (u - a[0] - dx * t).hypot(v - a[1] - dy * t)
+}
+fn light(scene: &str, unit: f64, u: f64, v: f64, phase: f64) -> f64 {
+    let phase = if phase.is_finite() {
+        phase.rem_euclid(1.)
+    } else {
+        0.
+    };
+    let angle = phase * TAU;
+    match scene {
+        "metaballs" => {
+            let spec = &definition().metaballs;
+            let mut sdf = f64::INFINITY;
+            for ball in &spec.balls {
+                let x = angle * ball.x_frequency;
+                let y = angle * ball.y_frequency;
+                let x = ball.x_amplitude * if ball.x_cos { x.cos() } else { x.sin() };
+                let y = ball.y_amplitude * if ball.y_cos { y.cos() } else { y.sin() };
+                let distance = (u - x).hypot(v - y) - ball.radius;
+                sdf = if sdf.is_finite() {
+                    smooth_min(sdf, distance, spec.blend)
+                } else {
+                    distance
+                };
+            }
+            paint(sdf, unit, spec.glow, spec.bold, 1.)
+        }
         "breathe" => {
-            let spec = &definition().breathe;
-            let pulse = (1. - (TAU * phase).cos()) / 2.;
-            coverage(radius - (spec.min_radius + spec.radius_range * pulse))
-                * (spec.min_light + spec.light_range * pulse)
-        }
-        "ripple" => {
-            let spec = &definition().ripple;
-            ((radius * spec.frequency - TAU * phase * spec.cycles)
-                .sin()
-                .max(0.)
-                .powi(2)
-                * (-radius * spec.decay).exp()
-                * spec.gain)
-                .clamp(0., 1.)
-        }
-        "wave" => {
-            let spec = &definition().wave;
-            coverage(
-                (v - spec.amplitude * (u * spec.frequency - TAU * phase).sin()).abs()
-                    - spec.half_width,
+            let spec = &definition().waiting;
+            let pulse = (1. - angle.cos()) / 2.;
+            let radius = spec.min_radius + spec.radius_range * pulse;
+            paint(
+                u.hypot(v) - radius,
+                unit,
+                spec.glow,
+                spec.bold,
+                spec.min_light + spec.light_range * pulse,
             )
         }
-        "weave" => {
-            let spec = &definition().weave;
-            let q = TAU * phase + v * spec.frequency;
-            let x = spec.amplitude * q.sin();
-            (coverage((u - x).abs() - spec.half_width)
-                * (spec.depth_base + spec.depth_range * q.cos()))
-            .max(
-                coverage((u + x).abs() - spec.half_width)
-                    * (spec.depth_base - spec.depth_range * q.cos()),
+        "check" | "cross" => {
+            // Real completion/error holds the completed one-shot mark; it never
+            // loops a fabricated result or replays on each status refresh.
+            let spec = &definition().results;
+            let distance = if scene == "check" {
+                spec.check
+                    .windows(2)
+                    .map(|line| segment_distance(u, v, line[0], line[1]))
+                    .fold(f64::INFINITY, f64::min)
+            } else {
+                spec.cross
+                    .iter()
+                    .map(|line| segment_distance(u, v, line[0], line[1]))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            paint(
+                distance - spec.width / 2.,
+                unit,
+                spec.glow,
+                spec.bold,
+                if scene == "check" {
+                    spec.check_light
+                } else {
+                    1.
+                },
             )
         }
-        "orbit" => orbit_light(u, v, phase),
-        _ => light("breathe", u, v, phase),
+        _ => 0.,
     }
 }
 
 pub(super) fn representative_phase(_pattern: &str) -> f64 {
     definition().animation.static_phase
 }
-
 pub(super) fn frame_count() -> usize {
     definition().animation.frames
+}
+pub(super) fn period_seconds() -> f64 {
+    definition().animation.period_seconds
+}
+pub(super) fn animated(scene: &str) -> bool {
+    matches!(scene, "metaballs" | "breathe")
 }
 
 pub(super) fn pattern(
     a: &Assets,
     foreground: Color,
     pattern: &str,
+    scene: &str,
     phase: f64,
-    active: bool,
 ) -> RgbImage {
     let spec = &definition().animation;
-    let unit = 2. / (spec.grid - 1) as f64;
+    let count = grid(pattern);
+    let unit = 2. / (count - 1) as f64;
+    let pitch = 64. / count as f64;
     let mut c = Canvas::new(64, a);
-    for row in 0..spec.grid {
-        for column in 0..spec.grid {
+    for row in 0..count {
+        for column in 0..count {
             let u = column as f64 * unit - 1.;
             let v = row as f64 * unit - 1.;
             if u.hypot(v) > 1. + unit * 0.5 {
                 continue;
             }
-            let level = if active {
-                light(pattern, u, v, phase)
-            } else {
-                0.
-            };
+            let level = light(scene, unit, u, v, phase).clamp(0., 1.);
             let color = mix(
                 foreground,
                 spec.base_light + level * (1. - spec.base_light),
@@ -248,9 +306,9 @@ pub(super) fn pattern(
             );
             dot(
                 &mut c,
-                32. + u * spec.extent,
-                32. + v * spec.extent,
-                spec.dot_radius,
+                (column as f64 + 0.5) * pitch,
+                (row as f64 + 0.5) * pitch,
+                spec.dot_fill * pitch / 2.,
                 color,
             );
         }
@@ -261,7 +319,6 @@ pub(super) fn pattern(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn shared_font_has_fixed_complete_numeric_glyphs() {
         let font = &definition().font;
@@ -275,34 +332,64 @@ mod tests {
         }
     }
     #[test]
-    fn orbit_wraps_and_tracks_two_opposite_heads_without_random_motion() {
-        assert!((orbit_light(0., -0.62, 0.) - 1.).abs() < 1e-9);
-        assert!((orbit_light(0., 0.62, 0.) - 1.).abs() < 1e-9);
-        assert!(orbit_light(0., 0., 0.) < 0.1);
-        assert!(orbit_light(0.62, 0., 0.25) > orbit_light(0.62, 0., 0.));
-        for phase in [0., 0.1, 0.3, 0.7] {
-            assert!(
-                (orbit_light(0.5, -0.25, phase) - orbit_light(0.5, -0.25, phase + 1.)).abs() < 1e-9
-            );
+    fn examples_share_the_requested_dense_lattice() {
+        for (pattern, expected_grid, expected_count) in
+            [("agent_status", 13, 137), ("thinking", 13, 137)]
+        {
+            let count = grid(pattern);
+            assert_eq!(count, expected_grid);
+            let unit = 2. / (count - 1) as f64;
+            let cells = (0..count)
+                .flat_map(|y| (0..count).map(move |x| (x, y)))
+                .filter(|(x, y)| {
+                    (*x as f64 * unit - 1.).hypot(*y as f64 * unit - 1.) <= 1. + unit / 2.
+                })
+                .count();
+            assert_eq!(cells, expected_count);
+        }
+        assert_eq!(period_seconds(), 3.2);
+        assert_eq!(frame_count(), 40);
+    }
+    #[test]
+    fn only_observed_states_select_results_and_they_hold_the_final_mark() {
+        assert_eq!(scene("agent_status", "working"), "metaballs");
+        for state in ["approval", "question", "waiting"] {
+            assert_eq!(scene("agent_status", state), "breathe");
+        }
+        assert_eq!(scene("agent_status", "done"), "check");
+        assert_eq!(scene("agent_status", "error"), "cross");
+        for state in ["done", "error", "approval", "idle", "offline"] {
+            assert_eq!(scene("thinking", state), "inactive");
+        }
+        for result in ["check", "cross", "inactive"] {
+            for phase in [0., 0.25, 0.5, 0.9, 10.] {
+                assert_eq!(
+                    light(result, 0.5, 0.25, -0.5, phase),
+                    light(result, 0.5, 0.25, -0.5, 0.)
+                );
+            }
         }
     }
     #[test]
-    fn all_patterns_are_bounded_seamless_and_move_on_the_same_fixed_lattice() {
+    fn looping_fields_are_bounded_seamless_and_change_without_fake_outcomes() {
         for pattern in crate::common::DOT_PATTERNS {
+            let unit = 2. / (grid(pattern) - 1) as f64;
+            let state = scene(pattern, "working");
             let mut changed = false;
-            for row in 0..9 {
-                for column in 0..9 {
-                    let (u, v) = (column as f64 * 0.25 - 1., row as f64 * 0.25 - 1.);
-                    for phase in [0., 0.13, 0.25, 0.39, 0.7] {
-                        let value = light(pattern, u, v, phase);
-                        assert!((0. ..=1.).contains(&value), "{pattern}: {value}");
-                        assert!((value - light(pattern, u, v, phase + 1.)).abs() < 1e-9);
-                        assert!((value - light(pattern, u, v, phase - 1.)).abs() < 1e-9);
-                        changed |= (value - light(pattern, u, v, 0.)).abs() > 0.2;
+            for y in 0..grid(pattern) {
+                for x in 0..grid(pattern) {
+                    let u = x as f64 * unit - 1.;
+                    let v = y as f64 * unit - 1.;
+                    for phase in [0., 0.1, 0.25, 0.7] {
+                        let current = light(state, unit, u, v, phase);
+                        assert!((0. ..=1.).contains(&current));
+                        assert!((current - light(state, unit, u, v, phase + 1.)).abs() < 1e-9);
+                        changed |= (current - light(state, unit, u, v, 0.)).abs() > 0.1;
                     }
                 }
             }
-            assert!(changed, "{pattern} must animate");
+            assert!(changed, "{pattern} must visibly move");
+            assert_eq!(state, "metaballs");
         }
     }
 }

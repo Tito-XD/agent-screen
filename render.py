@@ -25,7 +25,7 @@ DEFAULT_SETTINGS = {
     "font_size": 76,
     "show_title": True,
     "animation": True,
-    "dot_pattern": "breathe",
+    "dot_pattern": "agent_status",
     "color_mode": "agent",
     "custom_color": "#FFFFFF",
 }
@@ -122,11 +122,11 @@ def _phrase_layout(words, requested_size):
     return face, positions
 
 
-def _dot_tile(foreground, frame=0, pattern="breathe"):
+def _dot_tile(foreground, frame=0, pattern="agent_status"):
     return animation_tile(foreground, (frame % 12) / 12, pattern=pattern)
 
 
-def _draw_activity(image, foreground, pattern="breathe"):
+def _draw_activity(image, foreground, pattern="agent_status"):
     tile = animation_tile(foreground, static_phase(), pattern=pattern)
     image.paste(tile, (152, 104))
 
@@ -202,7 +202,7 @@ def _dot_palette(foreground):
     return palette
 
 
-def _animated_dots(image, foreground, phase, pattern="breathe"):
+def _animated_dots(image, foreground, phase, pattern="agent_status"):
     animated = image.copy()
     tile = _dot_tile(foreground, phase, pattern).quantize(
         palette=_dot_palette(foreground), dither=Image.Dither.NONE).convert("RGB")
@@ -239,7 +239,7 @@ def render(screen, path, settings=None):
         # Keep each pattern's shared period while leaving room for decoding.
         config = specification()["animation"]
         period_ms = round(config["period_seconds"] * 1000)
-        for count in (config["frames"], 24):
+        for count in (config["frames"], 20):
             duration = round(period_ms / count)
             frames = [_quantized(_animated_dots(img, foreground, frame * 12 / count, options["dot_pattern"]), palette, foreground)
                       for frame in range(count)]

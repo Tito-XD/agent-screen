@@ -630,7 +630,17 @@ mod tests {
             let mut expected = original.clone();
             expected["dot_pattern"] = json!(pattern);
             assert_eq!(result["settings"], expected);
-            for invalid in [json!("spin"), json!(""), json!(null), json!(true)] {
+            for invalid in [
+                json!("spin"),
+                json!("breathe"),
+                json!("ripple"),
+                json!("wave"),
+                json!("weave"),
+                json!("orbit"),
+                json!(""),
+                json!(null),
+                json!(true),
+            ] {
                 assert!(update(root.path(), &json!({"dot_pattern":invalid})).is_err());
                 assert_eq!(
                     read_json(root.path().join("runtime/settings.json")),

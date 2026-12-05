@@ -6,9 +6,9 @@ import re
 ROOT = Path(__file__).resolve().parent
 SETTINGS_PATH = ROOT / "runtime" / "settings.json"
 DEFAULTS = {"font_size": 76, "brightness": 191, "show_title": True,
-            "animation": True, "dot_pattern": "breathe", "color_mode": "agent", "custom_color": "#FFFFFF",
+            "animation": True, "dot_pattern": "agent_status", "color_mode": "agent", "custom_color": "#FFFFFF",
             "work_theme": "classic", "idle_theme": "clock"}
-DOT_PATTERNS = ("breathe", "ripple", "wave", "weave", "orbit")
+DOT_PATTERNS = ("agent_status", "thinking")
 WORK_THEMES = ("classic",)
 IDLE_THEMES = ("clock", "system", "sky", "pet")
 RETIRED_WORK_THEMES = ("fireflies", "weather", "sand", "pushbox")

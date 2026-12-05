@@ -47,11 +47,11 @@ class PolicyTests(unittest.TestCase):
 
     def test_pattern_change_refreshes_only_the_two_dot_panels(self):
         sample = view()
-        first = bridge.panel_signatures(sample, {"dot_pattern": "breathe"}, 0)
-        second = bridge.panel_signatures(sample, {"dot_pattern": "ripple"}, 0)
+        first = bridge.panel_signatures(sample, {"dot_pattern": "agent_status"}, 0)
+        second = bridge.panel_signatures(sample, {"dot_pattern": "thinking"}, 0)
         self.assertEqual([i for i in range(5) if first[i] != second[i]], [0, 1])
-        self.assertEqual(bridge.panel_signatures(view("03:27:00"), {"dot_pattern": "breathe"}, 0),
-                         bridge.panel_signatures(view("03:27:00"), {"dot_pattern": "ripple"}, 0))
+        self.assertEqual(bridge.panel_signatures(view("03:27:00"), {"dot_pattern": "agent_status"}, 0),
+                         bridge.panel_signatures(view("03:27:00"), {"dot_pattern": "thinking"}, 0))
 
     def test_blink_stays_on_device_and_never_reanimates_digits(self):
         _, frames = bridge.build_frames(view("03:27:00"), {"animation": False}, 0, range(5))

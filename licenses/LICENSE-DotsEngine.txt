@@ -1,4 +1,4 @@
-Dots Engine — adapted Breathe, Ripple, Wave, Helix and Orbit patterns, evaluator and 5x7 clock numerals
+Dots Engine — adapted Agent Status and Thinking examples, evaluator and 5x7 clock numerals
 Source: https://dotsengine.dev/r/dot-matrix.json
 License source: https://dotsengine.dev/license
 Retrieved: 2026-12-05; license page effective December 1, 2026.
@@ -61,9 +61,10 @@ Additional permissions published by the licensor on the source license page:
 
 Scope in Agent Screen:
 
-visuals/dot-matrix.json contains the selected 5x7 glyph data and Breathe, Ripple,
-Wave, Helix (named Weave here), and Orbit scene parameters. The native pattern
-evaluators and dot numerals in
+visuals/dot-matrix.json contains the selected 5x7 glyph data and parameters
+from the homepage Agent Status and Thinking examples (Metaballs, waiting
+Breathe, and final Check/Cross marks). The native pattern evaluators and
+dot numerals in
 rust-backend/src/render/dots.rs and dot_matrix.py are adaptations. Generated
 STANDBY_TIME data in firmware/src/standby_font.h derives from the same glyphs.
 The independent application, device protocols and other original code retain
