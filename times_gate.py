@@ -167,12 +167,6 @@ def panel_signatures(view, settings, elapsed):
     pages = [{k: p.get(k) for k in ("source", "session_id", "state", "title", "project")}
              for p in view["pages"]]
     elapsed_minutes = [int(p.get("elapsed_seconds", 0)) // 60 for p in view["pages"]]
-    stats = view.get("stats", {})
-    # Whole-minute work totals avoid turning a local animation into HTTP spam.
-    rounded_stats = {"completed": stats.get("completed_today", 0),
-                     "minutes": int(stats.get("today_seconds", 0)) // 60,
-                     "sources": {k: [v.get("completed", 0), int(v.get("seconds", 0)) // 60]
-                                 for k, v in stats.get("per_source", {}).items()}}
     weather = view.get("weather", {})
     metrics = view.get("metrics", {})
     metrics_bucket = {k: (round(metrics[k] / 5) * 5 if isinstance(metrics.get(k), (int, float)) else None)
@@ -182,11 +176,11 @@ def panel_signatures(view, settings, elapsed):
     shared.insert(0, "agents")
     return [signature([shared, pages, elapsed_minutes, int(elapsed // 12),
                        view.get("summary"), view.get("holding_request")]),
-            signature([shared, pages, rounded_stats, int(elapsed // 45)]),
+            signature([shared, pages]),
             signature(["agents", int(view["now"] // 60)]),
             signature(["agents", settings.get("animation"), int(view["now"] // 60), weather.get("render_key"),
                        weather.get("current"), weather.get("usable"), weather.get("stale")]),
-            signature([shared, rounded_stats, int(elapsed // 45), int(elapsed // 30), metrics_bucket])]
+            signature([shared, int(elapsed // 30), metrics_bucket])]
 
 
 def build_frames(view, settings, elapsed, indices, animate=True):

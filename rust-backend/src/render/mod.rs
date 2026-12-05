@@ -19,6 +19,7 @@ use std::{
 
 #[cfg(test)]
 mod detail_tests;
+mod dots;
 mod gate_details;
 pub mod idle_pet;
 pub mod request_nudge;
@@ -54,7 +55,7 @@ struct GlyphCache {
     bytes: usize,
 }
 #[derive(Default)]
-struct FlowerCache {
+struct DotCache {
     items: HashMap<(Color, u8), RgbImage>,
     order: VecDeque<(Color, u8)>,
 }
@@ -64,7 +65,7 @@ struct Assets {
     medium: FontArc,
     glyphs: Mutex<GlyphCache>,
     icons: Mutex<HashMap<(String, u32), Option<Arc<RgbaImage>>>>,
-    flowers: Mutex<FlowerCache>,
+    dots: Mutex<DotCache>,
 }
 
 fn assets(root: &Path) -> Result<Arc<Assets>> {
@@ -89,7 +90,7 @@ fn assets(root: &Path) -> Result<Arc<Assets>> {
         medium: font("MiSans-Medium.ttf")?,
         glyphs: Mutex::new(GlyphCache::default()),
         icons: Mutex::new(HashMap::new()),
-        flowers: Mutex::new(FlowerCache::default()),
+        dots: Mutex::new(DotCache::default()),
     });
     if cache.len() >= 2 {
         cache.clear();
@@ -342,15 +343,6 @@ impl<'a> Canvas<'a> {
             width,
         );
     }
-    fn ring(&mut self, x: f64, y: f64, r: f64, color: Color) {
-        let points: Vec<_> = (0..=32)
-            .map(|i| {
-                let a = i as f64 * TAU / 32.;
-                (x + a.cos() * r, y + a.sin() * r)
-            })
-            .collect();
-        self.line(&points, color, 1.);
-    }
     fn rgba(&mut self, image: &RgbaImage, x: i32, y: i32) {
         for (px, py, p) in image.enumerate_pixels() {
             if p[3] > 0 {
@@ -452,13 +444,6 @@ impl<'a> Canvas<'a> {
         let x =
             self.image.width() as f64 - pad - self.assets.bounds(text, size, bold).advance as f64;
         self.text(text, x, y, size, color, bold);
-    }
-    fn grid(&mut self, area: (i32, i32, i32, i32), step: usize) {
-        for y in (area.1..=area.3).step_by(step) {
-            for x in (area.0..=area.2).step_by(step) {
-                self.rect(x as f64, y as f64, x as f64 + 1., y as f64 + 1., GRID);
-            }
-        }
     }
 }
 
@@ -1103,35 +1088,17 @@ impl TitlePager {
         }
     }
 }
-fn flower(a: &Assets, foreground: Color, phase: f64) -> RgbImage {
+fn dot_orbit(a: &Assets, foreground: Color, phase: f64) -> RgbImage {
     // Thirty-six reusable sprites span the existing 2.88-second rotation. The
-    // supersampled geometry is built once, then each frame copies only 12 KB.
+    // dot geometry is built once, then each frame copies only 12 KB.
     let step = (phase.rem_euclid(1.) * 36.).floor().clamp(0., 35.) as u8;
     let key = (foreground, step);
-    if let Some(image) = a.flowers.lock().unwrap().items.get(&key) {
+    if let Some(image) = a.dots.lock().unwrap().items.get(&key) {
         return image.clone();
     }
     let phase = step as f64 / 36.;
-    let mut mask = Canvas::new(256, a);
-    mask.image = RgbImage::from_pixel(256, 256, Rgb([0; 3]));
-    for arm in 0..6 {
-        let angle = -PI / 2. + phase.rem_euclid(1.) * TAU / 6. + arm as f64 * TAU / 6.;
-        let x = 128. + angle.cos() * 88.;
-        let y = 128. + angle.sin() * 88.;
-        mask.line(&[(128., 128.), (x, y)], WHITE, 64.);
-        mask.circle(x, y, 32., WHITE);
-    }
-    let mask = resize(&mask.image, 64, 64, FilterType::Lanczos3);
-    let mut image = RgbImage::from_pixel(64, 64, Rgb(BG));
-    for (x, y, p) in image.enumerate_pixels_mut() {
-        let dx = x as f64 - 31.5;
-        let dy = y as f64 - 31.5;
-        let flow = -dx.hypot(dy) * dy / 900.;
-        let level = (0.77 + 0.23 * flow).clamp(0.54, 1.);
-        let shade = mix(foreground, level, BG);
-        *p = Rgb(mix(shade, mask.get_pixel(x, y)[0] as f64 / 255., BG));
-    }
-    let mut cache = a.flowers.lock().unwrap();
+    let image = dots::orbit(a, foreground, phase, true);
+    let mut cache = a.dots.lock().unwrap();
     if !cache.items.contains_key(&key) {
         while cache.items.len() >= 128 {
             if let Some(old) = cache.order.pop_front() {
@@ -1245,8 +1212,8 @@ fn classic<'a>(
         );
         top += b.height() as f64 + 4.;
     }
-    if state == "working" && enabled(settings, "animation") {
-        image::imageops::overlay(&mut c.image, &flower(a, fg, phase), 152, 104);
+    if state == "working" {
+        image::imageops::overlay(&mut c.image, &dot_orbit(a, fg, phase), 152, 104);
     }
     if let Some(progress) = progress {
         c.fit(&progress, 12., 165., 15, fg, false, 132.);
@@ -1276,17 +1243,12 @@ pub fn render_small(
     } else {
         0.
     };
-    let theme = if mode(view) == "work" {
-        view["work_theme"]
-            .as_str()
-            .or(settings["work_theme"].as_str())
-            .unwrap_or("classic")
-    } else {
-        view["idle_theme"]
-            .as_str()
-            .or(settings["idle_theme"].as_str())
-            .unwrap_or("clock")
-    };
+    let working = mode(view) == "work";
+    let key = if working { "work_theme" } else { "idle_theme" };
+    let theme = crate::common::theme_name(
+        view[key].as_str().or(settings[key].as_str()).unwrap_or(""),
+        working,
+    );
     if mode(view) == "work" && theme == "classic" {
         let hold = number(&view["_carousel_hold_seconds"], 30.).max(1.);
         let transition = number(&view["_carousel_transition_seconds"], 0.32).max(0.01);
@@ -1490,12 +1452,6 @@ pub fn render_gate_clock(
     } else {
         rgb("#F5DFC3")
     };
-    let bounds: Vec<_> = (0..10)
-        .map(|n| a.bounds(&n.to_string(), 150, true))
-        .collect();
-    let top = bounds.iter().map(|b| b.top).fold(f32::MAX, f32::min);
-    let bottom = bounds.iter().map(|b| b.bottom).fold(f32::MIN, f32::max);
-    let baseline = ((128. - (bottom - top) as f64) / 2. - top as f64).round();
     let names = [
         "hour-tens",
         "hour-ones",
@@ -1515,10 +1471,7 @@ pub fn render_gate_clock(
                     c.ellipse(56., y - 8., 71., y + 7., color);
                 }
             } else {
-                let value = ch.to_string();
-                let b = a.bounds(&value, 150, true);
-                let x = ((128. - (b.right - b.left) as f64) / 2. - b.left as f64).round();
-                c.baseline(&value, x, baseline, 150, fg, true);
+                dots::text(&mut c, &ch.to_string(), 26.5, 10.5, 16., 5.5, fg);
             }
             panel(
                 format!("clock:{}", names[i]),
@@ -1541,75 +1494,67 @@ fn gate_scene<'a>(a: &'a Assets, view: &Value, name: &str, phase: f64) -> Canvas
 
 fn dashboard(a: &Assets, view: &Value, settings: &Value, elapsed: f64, phase: f64) -> Vec<Panel> {
     let mut panels = vec![dashboard_task(a, view, settings, elapsed, phase)];
-    let activity = ["fireflies", "weather", "sand", "pushbox"][(elapsed / 45.) as usize % 4];
-    let mut activity_view = view.clone();
-    if mode(view) == "offline" {
-        activity_view["pages"] = json!([]);
-    }
-    let mut c = gate_scene(a, &activity_view, activity, phase);
-    c.rect(0., 0., 127., 19., BG);
-    let active: Vec<_> = pages(&activity_view)
+    let active: Vec<_> = pages(view)
         .into_iter()
         .filter(|p| {
-            let s = string(&p["state"]);
-            s == "working" || needs(s)
+            mode(view) != "offline" && (p["state"] == "working" || needs(string(&p["state"])))
         })
         .collect();
+    let working = active.iter().filter(|p| p["state"] == "working").count();
     let need = active.iter().filter(|p| needs(string(&p["state"]))).count();
-    if activity == "sand" {
-        c.text("今日", 7., 6., 12, MUTED, false);
-        c.right(
-            &duration(num(&view["stats"]["today_seconds"])),
-            6.,
-            12,
-            WHITE,
-            false,
-            7.,
-        );
+    let mut c = Canvas::new(128, a);
+    c.text(&format!("{working} 工作中"), 7., 6., 12, WHITE, false);
+    if need > 0 {
+        c.right(&format!("{need} !"), 6., 12, ORANGE, false, 7.);
+    }
+    let color = active
+        .first()
+        .map(|p| foreground(string(&p["source"]), settings))
+        .unwrap_or(MUTED);
+    let tile = if working > 0 {
+        dot_orbit(a, color, phase)
     } else {
-        c.text(
-            &format!(
-                "{} 工作中",
-                active
-                    .iter()
-                    .filter(|p| string(&p["state"]) == "working")
-                    .count()
-            ),
-            7.,
-            6.,
-            12,
-            WHITE,
-            false,
-        );
-        if need > 0 {
-            c.right(&format!("{need} !"), 6., 12, ORANGE, false, 7.);
+        dots::orbit(a, color, 0., false)
+    };
+    image::imageops::overlay(&mut c.image, &tile, 32, 32);
+    let mut sources = vec![];
+    for p in &active {
+        let source = string(&p["source"]);
+        if !source.is_empty() && !sources.contains(&source) {
+            sources.push(source);
         }
     }
-    if matches!(activity, "fireflies" | "weather") {
-        c.rect(0., 103., 127., 127., BG);
-        let mut sources = vec![];
-        for p in &active {
-            let s = string(&p["source"]);
-            if !s.is_empty() && !sources.contains(&s) {
-                sources.push(s);
-            }
-        }
-        for (i, s) in sources.iter().take(6).enumerate() {
-            let x = 7 + i as i32 * 19;
-            if !c.icon(s, 16, x, 109) {
-                c.ellipse((x + 3) as f64, 112., (x + 12) as f64, 121., identity(s).1);
-            }
+    for (i, source) in sources.iter().take(6).enumerate() {
+        let x = 7 + i as i32 * 19;
+        if !c.icon(source, 16, x, 109) {
+            c.circle((x + 8) as f64, 117., 4., identity(source).1);
         }
     }
     panels.push(panel(
-        format!("activity:{activity}"),
+        "activity:dots",
         c,
-        json!({"theme":activity}),
+        json!({"theme":"dots","working":working,"needs_you":need}),
     ));
     let now = when(view);
     let mut c = Canvas::new(128, a);
-    c.text(&now.format("%H").to_string(), 9., 32., 43, WHITE, true);
-    c.text(&now.format("%M").to_string(), 9., 78., 43, GREEN, true);
+    dots::text(
+        &mut c,
+        &now.format("%H").to_string(),
+        9.,
+        32.,
+        6.,
+        2.,
+        WHITE,
+    );
+    dots::text(
+        &mut c,
+        &now.format("%M").to_string(),
+        9.,
+        78.,
+        6.,
+        2.,
+        GREEN,
+    );
     c.right(
         &format!(
             "周{}",
@@ -1681,55 +1626,10 @@ fn dashboard(a: &Assets, view: &Value, settings: &Value, elapsed: f64, phase: f6
         c.text(&format!("风 {:.0} km/h", wind), 7., 115., 11, MUTED, false);
     }
     panels.push(panel("sky", c, json!({"weather_status":weather["status"]})));
-    let ambient =
-        ["system", "system", "lava", "matrix", "garden", "aquarium"][(elapsed / 45.) as usize % 6];
-    let mut c = if ambient == "system" {
-        scenes::system(a, view, phase, true)
-    } else {
-        gate_scene(a, view, ambient, phase)
-    };
-    if ambient != "system" {
-        c.rect(0., 0., 127., 20., BG);
-        match ambient {
-            "lava" => {
-                c.text("CPU", 7., 6., 12, MUTED, false);
-                c.right(
-                    &view["metrics"]["cpu"]
-                        .as_f64()
-                        .map(|n| format!("{n:.0}%"))
-                        .unwrap_or("—".into()),
-                    6.,
-                    12,
-                    WHITE,
-                    false,
-                    7.,
-                );
-            }
-            "garden" | "aquarium" => {
-                c.text("今日完成", 7., 6., 12, MUTED, false);
-                c.right(
-                    &count(&view["stats"]["completed_today"]).to_string(),
-                    6.,
-                    12,
-                    GREEN,
-                    false,
-                    7.,
-                );
-            }
-            _ => c.text(
-                &duration(num(&view["stats"]["today_seconds"])),
-                7.,
-                6.,
-                12,
-                GREEN,
-                false,
-            ),
-        }
-    }
     panels.push(panel(
-        format!("ambient:{ambient}"),
-        c,
-        json!({"theme":ambient}),
+        "ambient:system",
+        scenes::system(a, view, phase, true),
+        json!({"theme":"system"}),
     ));
     panels
 }
@@ -1822,7 +1722,7 @@ fn dashboard_task<'a>(
         );
     }
     if state == "working" {
-        let tile = resize(&flower(a, fg, phase), 30, 30, FilterType::Lanczos3);
+        let tile = resize(&dot_orbit(a, fg, phase), 30, 30, FilterType::Lanczos3);
         image::imageops::overlay(&mut c.image, &tile, 88, 58);
     }
     let titles = title_lines(a, title(page), 12, 114., false);
@@ -2085,21 +1985,21 @@ mod tests {
             .unwrap();
     }
     #[test]
-    fn flower_sprites_repeat_by_phase_and_remain_bounded() {
+    fn dot_sprites_repeat_by_phase_and_remain_bounded() {
         let a = assets(&root()).unwrap();
-        let first = flower(&a, PURPLE, 0.01);
-        assert_eq!(first, flower(&a, PURPLE, 0.02));
-        assert_eq!(first, flower(&a, PURPLE, 1.01));
-        assert_eq!(first, flower(&a, PURPLE, -0.99));
-        assert_ne!(first, flower(&a, PURPLE, 1. / 36. + 0.01));
-        assert_ne!(first, flower(&a, ORANGE, 0.01));
-        let mut detached = flower(&a, PURPLE, 0.01);
+        let first = dot_orbit(&a, PURPLE, 0.01);
+        assert_eq!(first, dot_orbit(&a, PURPLE, 0.02));
+        assert_eq!(first, dot_orbit(&a, PURPLE, 1.01));
+        assert_eq!(first, dot_orbit(&a, PURPLE, -0.99));
+        assert_ne!(first, dot_orbit(&a, PURPLE, 1. / 36. + 0.01));
+        assert_ne!(first, dot_orbit(&a, ORANGE, 0.01));
+        let mut detached = dot_orbit(&a, PURPLE, 0.01);
         detached.put_pixel(0, 0, Rgb(WHITE));
-        assert_eq!(first, flower(&a, PURPLE, 0.01));
+        assert_eq!(first, dot_orbit(&a, PURPLE, 0.01));
         for value in 0..140u8 {
-            let _ = flower(&a, [value, 80, 120], 0.);
+            let _ = dot_orbit(&a, [value, 80, 120], 0.);
         }
-        let cache = a.flowers.lock().unwrap();
+        let cache = a.dots.lock().unwrap();
         assert!(cache.items.len() <= 128);
         assert_eq!(cache.order.len(), cache.items.len());
         assert!(
@@ -2365,7 +2265,7 @@ mod tests {
         let root = root();
         let mut v = view();
         v["mode"] = json!("idle");
-        let s = json!({"animation":false,"idle_theme":"matrix"});
+        let s = json!({"animation":false,"idle_theme":"sky"});
         let first = render_small(&root, &v, &s, 0., 0.).unwrap();
         v["now"] = json!(num(&v["now"]) + 7.);
         let next = render_small(&root, &v, &s, 7., 0.5).unwrap();
@@ -2373,7 +2273,7 @@ mod tests {
         let animated = render_small(
             &root,
             &v,
-            &json!({"animation":true,"idle_theme":"matrix"}),
+            &json!({"animation":true,"idle_theme":"sky"}),
             7.,
             0.5,
         )
@@ -2381,36 +2281,13 @@ mod tests {
         assert_ne!(first.image, animated.image);
     }
     #[test]
-    fn scenes_use_real_counts_and_all_themes_render() {
+    fn retained_scenes_render_and_retired_settings_resolve_to_defaults() {
         let root = root();
         let mut v = view();
-        let mut settings = json!({"animation":true});
         let mut images = vec![];
-        for theme in [
-            "fireflies",
-            "weather",
-            "sand",
-            "pushbox",
-            "clock",
-            "system",
-            "sky",
-            "lava",
-            "matrix",
-            "garden",
-            "aquarium",
-        ] {
-            v["mode"] = json!(
-                if ["fireflies", "weather", "sand", "pushbox"].contains(&theme) {
-                    "work"
-                } else {
-                    "idle"
-                }
-            );
-            settings[if mode(&v) == "work" {
-                "work_theme"
-            } else {
-                "idle_theme"
-            }] = json!(theme);
+        v["mode"] = json!("idle");
+        for theme in ["clock", "system", "sky"] {
+            let settings = json!({"animation":true,"idle_theme":theme});
             let p = render_small(&root, &v, &settings, 0., 0.2).unwrap();
             assert_eq!(p.image.dimensions(), (240, 240));
             assert!(p.image.pixels().any(|p| p.0 != BG));
@@ -2420,15 +2297,20 @@ mod tests {
             );
             images.push(p.image);
         }
-        let a = assets(&root).unwrap();
-        let full = scenes::scene(&a, &v, "garden", 0.);
-        let mut empty = v.clone();
-        empty["stats"]["completed_today"] = json!(0);
-        assert_ne!(full.image, scenes::scene(&a, &empty, "garden", 0.).image);
-        assert_ne!(
-            scenes::scene(&a, &v, "sand", 0.).image,
-            scenes::scene(&a, &json!({"now":v["now"]}), "sand", 0.).image
-        );
+        let clock = render_small(&root, &v, &json!({"idle_theme":"clock"}), 0., 0.2).unwrap();
+        for theme in ["lava", "matrix", "garden", "aquarium"] {
+            let retired = render_small(&root, &v, &json!({"idle_theme":theme}), 0., 0.2).unwrap();
+            assert_eq!(retired.image, clock.image);
+            assert_eq!(retired.meta["theme"], "clock");
+        }
+        v["mode"] = json!("work");
+        let classic = render_small(&root, &v, &json!({"work_theme":"classic"}), 0., 0.2).unwrap();
+        for theme in ["fireflies", "weather", "sand", "pushbox"] {
+            v["work_theme"] = json!(theme);
+            let retired = render_small(&root, &v, &json!({}), 0., 0.2).unwrap();
+            assert_eq!(retired.image, classic.image);
+            assert_eq!(retired.meta["theme"], "classic");
+        }
     }
     /// A review artifact, not a snapshot assertion: font rasterizers use
     /// different hinting, so visual review accompanies the geometry checks.
@@ -2453,23 +2335,8 @@ mod tests {
         image
             .save("/private/tmp/agent-screen-rust-ribbon-review.png")
             .unwrap();
-        let mut gallery = RgbImage::from_pixel(1200, 720, Rgb([37, 39, 43]));
-        for (i, name) in [
-            "fireflies",
-            "weather",
-            "sand",
-            "pushbox",
-            "clock",
-            "system",
-            "sky",
-            "lava",
-            "matrix",
-            "garden",
-            "aquarium",
-        ]
-        .iter()
-        .enumerate()
-        {
+        let mut gallery = RgbImage::from_pixel(720, 240, Rgb([37, 39, 43]));
+        for (i, name) in ["clock", "system", "sky"].iter().enumerate() {
             let c = scenes::scene(&a, &v, name, 0.2);
             image::imageops::overlay(
                 &mut gallery,

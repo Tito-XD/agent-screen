@@ -240,10 +240,10 @@ int main(int argc,char **argv) {
   assert(standbyFormatDate(28928160,date,sizeof(date)));assert(std::string(date)=="1月1日 周三");
   assert(standbyFormatDate(28487519,date,sizeof(date)));assert(std::string(date)=="2月29日 周四");
   assert(standbyFormatDate(28487520,date,sizeof(date)));assert(std::string(date)=="3月1日 周五");
-  // Exercise all real times: all MiSans glyphs fit the 208px content width.
+  // Exercise all real times: every round-dot clock fits the 208px content width.
   for(uint32_t minute=0;minute<1440;++minute) {
     char label[6];snprintf(label,sizeof(label),"%02u:%02u",unsigned(minute/60),unsigned(minute%60));
-    assert(standbyTextWidth(STANDBY_TIME,label,-3)<=208);
+    assert(standbyTextWidth(STANDBY_TIME,label)<=208);
     drawStandbyDisplay(display,true,29905920+minute);
     assert(display.writes==0);
     // The firmware clock/date leave the weather region untouched.

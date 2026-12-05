@@ -300,14 +300,12 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let fontValue = NSTextField(labelWithString: "—")
     private let brightnessValue = NSTextField(labelWithString: "—")
     private let titleToggle = NSButton(checkboxWithTitle: "显示标题", target: nil, action: nil)
-    private let animationToggle = NSButton(checkboxWithTitle: "工作花形", target: nil, action: nil)
+    private let animationToggle = NSButton(checkboxWithTitle: "点阵动画", target: nil, action: nil)
     private let colorMode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let colorWell = NSColorWell(frame: .zero)
-    private let workTheme = NSPopUpButton(frame: .zero, pullsDown: false)
     private let idleTheme = NSPopUpButton(frame: .zero, pullsDown: false)
     private let petPicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let workThemeValues = ["classic", "fireflies", "weather", "sand", "pushbox"]
-    private let idleThemeValues = ["clock", "system", "sky", "pet", "lava", "matrix", "garden", "aquarium"]
+    private let idleThemeValues = ["clock", "system", "sky", "pet"]
     private let weatherToggle = NSButton(checkboxWithTitle: "天气反馈", target: nil, action: nil)
     private let weatherCityLabel = NSTextField(labelWithString: "武汉")
     private let weatherSummary = NSTextField(labelWithString: "正在读取…")
@@ -820,7 +818,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let brightnessRow = sliderRow("亮度", slider: brightnessSlider, value: brightnessValue)
         titleToggle.state = .on
         animationToggle.state = .on
-        animationToggle.setAccessibilityLabel("工作状态花形动画")
+        animationToggle.setAccessibilityLabel("工作状态点阵动画")
         for button in [titleToggle, animationToggle] {
             button.target = self
             button.action = #selector(settingsChanged(_:))
@@ -843,30 +841,26 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         for view in [heading, fontRow, brightnessRow, switches, colorRow] { controls.addArrangedSubview(view) }
         stretch([heading, fontRow, brightnessRow, switches, colorRow], in: controls)
         let weather = makeWeatherCard()
-        content.addArrangedSubview(weather)
         let divider = separator()
-        content.addArrangedSubview(divider)
         content.addArrangedSubview(controls)
-        workTheme.addItems(withTitles: ["文字状态", "萤火虫", "Agent 天气", "流沙", "推箱子"])
-        idleTheme.addItems(withTitles: ["时钟", "系统状态", "天空", "宠物", "熔岩灯", "代码雨", "花园", "鱼缸"])
-        for menu in [workTheme, idleTheme] {
-            menu.target = self
-            menu.action = #selector(settingsChanged(_:))
-        }
-        workTheme.setAccessibilityLabel("工作主题")
+        idleTheme.addItems(withTitles: ["点阵时钟", "系统状态", "天空", "宠物"])
+        idleTheme.target = self
+        idleTheme.action = #selector(settingsChanged(_:))
         idleTheme.setAccessibilityLabel("待机主题")
         petPicker.target = self
         petPicker.action = #selector(selectPet)
         petPicker.setAccessibilityLabel("桌宠")
         petPicker.isHidden = true
-        let work = themeCard("工作时", menu: workTheme, image: workThumbnail, placeholder: workPlaceholder)
+        let work = themeCard("工作时", image: workThumbnail, placeholder: workPlaceholder)
         let idle = themeCard("待机时", menu: idleTheme, image: idleThumbnail, placeholder: idlePlaceholder,
                              selection: petPicker)
         let themes = horizontal([work, idle], spacing: 18)
         themes.alignment = .top
         themes.distribution = .fillEqually
         content.addArrangedSubview(themes)
-        stretch([controls, divider, weather, themes], in: content)
+        content.addArrangedSubview(divider)
+        content.addArrangedSubview(weather)
+        stretch([controls, themes, divider, weather], in: content)
         return scrollPage(content, padding: 2)
     }
 
@@ -1109,7 +1103,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    private func themeCard(_ title: String, menu: NSPopUpButton, image: NSImageView, placeholder: NSTextField,
+    private func themeCard(_ title: String, menu: NSPopUpButton? = nil, image: NSImageView, placeholder: NSTextField,
                            selection: NSPopUpButton? = nil) -> NSView {
         let card = vertical(spacing: 12)
         card.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
@@ -1132,7 +1126,11 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
             image.centerXAnchor.constraint(equalTo: picture.centerXAnchor), image.centerYAnchor.constraint(equalTo: picture.centerYAnchor),
             placeholder.centerXAnchor.constraint(equalTo: picture.centerXAnchor), placeholder.centerYAnchor.constraint(equalTo: picture.centerYAnchor)
         ])
-        var views: [NSView] = [heading, menu]
+        var headerViews: [NSView] = [heading]
+        if let menu = menu { headerViews.append(menu) }
+        let header = horizontal(headerViews, spacing: 12)
+        header.heightAnchor.constraint(greaterThanOrEqualToConstant: 26).isActive = true
+        var views: [NSView] = [header]
         if let selection = selection { views.append(selection) }
         views.append(picture)
         for view in views {
@@ -1623,23 +1621,24 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func updateThemePreviews() {
         let root = backend.script.deletingLastPathComponent().appendingPathComponent("previews/themes")
-        for (menu, values, image, placeholder) in [(workTheme, workThemeValues, workThumbnail, workPlaceholder),
-                                                  (idleTheme, idleThemeValues, idleThumbnail, idlePlaceholder)] {
-            let index = max(0, min(values.count - 1, menu.indexOfSelectedItem))
-            if menu === idleTheme && values[index] == "pet" {
-                let item = petOptions.first { $0.id == (pendingPetID ?? selectedPetID) }
-                if let item = item {
-                    image.image = item.previewPath.flatMap { NSImage(contentsOfFile: $0) }
-                } else {
-                    image.image = NSImage(contentsOf: root.appendingPathComponent("pet.png"))
-                }
-                image.setAccessibilityLabel((item?.name ?? "桌宠") + "预览")
+        workThumbnail.image = NSImage(contentsOf: root.appendingPathComponent("classic.png"))
+        workThumbnail.setAccessibilityLabel("工作状态预览")
+        workPlaceholder.isHidden = workThumbnail.image != nil
+
+        let index = max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))
+        if idleThemeValues[index] == "pet" {
+            let item = petOptions.first { $0.id == (pendingPetID ?? selectedPetID) }
+            if let item = item {
+                idleThumbnail.image = item.previewPath.flatMap { NSImage(contentsOfFile: $0) }
             } else {
-                image.image = NSImage(contentsOf: root.appendingPathComponent(values[index] + ".png"))
-                image.setAccessibilityLabel((menu.titleOfSelectedItem ?? "") + "主题预览")
+                idleThumbnail.image = NSImage(contentsOf: root.appendingPathComponent("pet.png"))
             }
-            placeholder.isHidden = image.image != nil
+            idleThumbnail.setAccessibilityLabel((item?.name ?? "桌宠") + "预览")
+        } else {
+            idleThumbnail.image = NSImage(contentsOf: root.appendingPathComponent(idleThemeValues[index] + ".png"))
+            idleThumbnail.setAccessibilityLabel((idleTheme.titleOfSelectedItem ?? "") + "预览")
         }
+        idlePlaceholder.isHidden = idleThumbnail.image != nil
     }
 
     private func showPets(_ value: [String: Any]) {
@@ -1738,8 +1737,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let color = colorWell.color.usingColorSpace(.sRGB) ?? .white
         value.custom_color = String(format: "#%02X%02X%02X", Int((color.redComponent * 255).rounded()),
                                     Int((color.greenComponent * 255).rounded()), Int((color.blueComponent * 255).rounded()))
-        value.work_theme = workThemeValues[max(0, workTheme.indexOfSelectedItem)]
-        value.idle_theme = idleThemeValues[max(0, idleTheme.indexOfSelectedItem)]
+        value.work_theme = "classic"
+        value.idle_theme = idleThemeValues[max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))]
         return value
     }
 
@@ -1751,7 +1750,6 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         titleToggle.state = value["show_title"] as? Bool == false ? .off : .on
         animationToggle.state = value["animation"] as? Bool == false ? .off : .on
         colorMode.selectItem(at: value["color_mode"] as? String == "custom" ? 1 : 0)
-        workTheme.selectItem(at: workThemeValues.firstIndex(of: value["work_theme"] as? String ?? "classic") ?? 0)
         idleTheme.selectItem(at: idleThemeValues.firstIndex(of: value["idle_theme"] as? String ?? "clock") ?? 0)
         if let hex = value["custom_color"] as? String, hex.count == 7,
            let number = UInt32(hex.dropFirst(), radix: 16) {
@@ -1794,7 +1792,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateGrokControls()
         applyButton.isHidden = navigation.selectedSegment != 1 && !dirty
         dirtyLabel.stringValue = dirty ? "未应用更改" : ""
-        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, workTheme, idleTheme] {
+        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, idleTheme] {
             control.isEnabled = hasStatus && hasSettings
         }
         updateControlLabels()

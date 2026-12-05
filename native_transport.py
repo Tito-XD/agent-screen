@@ -64,7 +64,7 @@ def changed_rectangles(image, previous, max_rects=4):
     """Cover all visible RGB565 changes with at most a few small rectangles.
 
     ASR2 draws while receiving. Avoid repainting the large unchanged region
-    between distant stars/objects, but keep compact flowers and dense motion in
+    between distant stars/objects, but keep compact dot animations and dense motion in
     one request. This is a serial group of patches, not an atomic transaction.
     """
     if image.size != (240, 240) or previous.size != (240, 240):
@@ -78,7 +78,7 @@ def changed_rectangles(image, previous, max_rects=4):
     box = mask.getbbox()
     if box is None:
         return []
-    # The normal working flower is roughly 60x60; preserve its single-request
+    # The normal working dot animation is roughly 60x60; preserve its single-request
     # cadence and avoid spending more HTTP round trips on already small changes.
     if _area(box) <= 4096 or max_rects == 1:
         return [box]
@@ -402,7 +402,7 @@ class FramePlayer:
                     duration = max(0.08, image.info.get("duration", 1000) / 1000)
                     # Upload/drawing time is part of a frame, not an additional
                     # delay. Skip expired images so a 30s page remains 30s even
-                    # when the network cannot present every flower phase.
+                    # when the network cannot present every dot animation phase.
                     next_frame += duration
                     index = (index + 1) % getattr(image, "n_frames", 1)
                     finished = time.monotonic()

@@ -8,8 +8,10 @@ SETTINGS_PATH = ROOT / "runtime" / "settings.json"
 DEFAULTS = {"font_size": 76, "brightness": 191, "show_title": True,
             "animation": True, "color_mode": "agent", "custom_color": "#FFFFFF",
             "work_theme": "classic", "idle_theme": "clock"}
-WORK_THEMES = ("classic", "fireflies", "weather", "sand", "pushbox")
-IDLE_THEMES = ("clock", "system", "sky", "lava", "matrix", "garden", "aquarium")
+WORK_THEMES = ("classic",)
+IDLE_THEMES = ("clock", "system", "sky", "pet")
+RETIRED_WORK_THEMES = ("fireflies", "weather", "sand", "pushbox")
+RETIRED_IDLE_THEMES = ("lava", "matrix", "garden", "aquarium")
 
 
 def validate(values):
@@ -26,6 +28,11 @@ def validate(values):
             raise ValueError(key + " 必须是开关值")
     if result["color_mode"] not in ("agent", "custom"):
         raise ValueError("颜色模式无效")
+    # Migrate retired themes without resetting the user's other preferences.
+    if result["work_theme"] in RETIRED_WORK_THEMES:
+        result["work_theme"] = DEFAULTS["work_theme"]
+    if result["idle_theme"] in RETIRED_IDLE_THEMES:
+        result["idle_theme"] = DEFAULTS["idle_theme"]
     if result["work_theme"] not in WORK_THEMES or result["idle_theme"] not in IDLE_THEMES:
         raise ValueError("主题无效")
     if not isinstance(result["custom_color"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result["custom_color"]):

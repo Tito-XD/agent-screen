@@ -86,5 +86,70 @@ pub fn settings(root: &Path) -> Value {
             settings[key] = value.clone();
         }
     }
+    settings["work_theme"] = serde_json::json!(theme_name(string(&settings["work_theme"]), true));
+    settings["idle_theme"] = serde_json::json!(theme_name(string(&settings["idle_theme"]), false));
     settings
+}
+
+/// Normalize only known retired IDs before validating a settings update.
+/// Unknown names still fail validation, so client typos cannot silently save.
+pub fn migrate_retired_themes(settings: &mut Value) {
+    if matches!(
+        string(&settings["work_theme"]),
+        "fireflies" | "weather" | "sand" | "pushbox"
+    ) {
+        settings["work_theme"] = json!("classic");
+    }
+    if matches!(
+        string(&settings["idle_theme"]),
+        "lava" | "matrix" | "garden" | "aquarium"
+    ) {
+        settings["idle_theme"] = json!("clock");
+    }
+}
+
+/// Read old settings safely without rewriting device configuration. Retired
+/// work scenes resolve to the task card, retired idle scenes to the dot clock.
+pub fn theme_name(value: &str, working: bool) -> &'static str {
+    if working {
+        "classic"
+    } else {
+        match value {
+            "system" => "system",
+            "sky" => "sky",
+            "pet" => "pet",
+            _ => "clock",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_themes_fall_back_without_rewriting_saved_preferences() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("runtime/settings.json");
+        for (work, idle) in [
+            ("fireflies", "lava"),
+            ("weather", "matrix"),
+            ("sand", "garden"),
+            ("pushbox", "aquarium"),
+        ] {
+            let original =
+                json!({"work_theme":work,"idle_theme":idle,"brightness":73,"show_title":false});
+            write_json(&path, &original).unwrap();
+            let loaded = settings(root.path());
+            assert_eq!(loaded["work_theme"], "classic");
+            assert_eq!(loaded["idle_theme"], "clock");
+            assert_eq!(loaded["brightness"], 73);
+            assert_eq!(loaded["show_title"], false);
+            assert_eq!(read_json(&path), original);
+        }
+        for idle in ["clock", "system", "sky", "pet"] {
+            write_json(&path, &json!({"idle_theme":idle})).unwrap();
+            assert_eq!(settings(root.path())["idle_theme"], idle);
+        }
+    }
 }

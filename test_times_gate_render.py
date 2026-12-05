@@ -24,7 +24,7 @@ class TimesGateRenderTests(unittest.TestCase):
         view = self.view()
         before = copy.deepcopy(view)
         panels = renderer.render_panels(view, {"animation": True})
-        self.assertEqual([panel["name"] for panel in panels], ["agent:codex/working", "activity:fireflies", "clock", "sky", "ambient:system"])
+        self.assertEqual([panel["name"] for panel in panels], ["agent:codex/working", "activity:dots", "clock", "sky", "ambient:system"])
         self.assertTrue(all(panel["image"].mode == "RGB" and panel["image"].size == (128, 128) for panel in panels))
         self.assertEqual(renderer.render_strip(panels).size, (680, 128))
         self.assertEqual(view, before)
@@ -64,11 +64,11 @@ class TimesGateRenderTests(unittest.TestCase):
         empty["pages"] = []
         self.assertIsNone(ImageChops.difference(panels[1]["image"], renderer.render_panels(empty, {}, 0)[1]["image"]).getbbox())
 
-    def test_all_original_activity_and_ambient_scenes_are_reachable(self):
+    def test_retired_theme_cycles_are_replaced_by_dot_activity_and_system(self):
         view = self.view()
         panels = [renderer.render_panels(view, {}, step * 45) for step in range(6)]
-        self.assertEqual({p[1]["theme"] for p in panels}, {"fireflies", "weather", "sand", "pushbox"})
-        self.assertEqual({p[4]["theme"] for p in panels}, {"system", "lava", "matrix", "garden", "aquarium"})
+        self.assertEqual({p[1]["theme"] for p in panels}, {"dots"})
+        self.assertEqual({p[4]["theme"] for p in panels}, {"system"})
 
     def test_animation_setting_freezes_art_and_clock_ignores_playback_phase(self):
         view = self.view()

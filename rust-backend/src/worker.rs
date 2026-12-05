@@ -258,7 +258,7 @@ fn signatures(
             v["summary"],
             v["holding_request"]
         ])),
-        hash(&json!([shared, pages, stats, (elapsed / 45.) as u64])),
+        hash(&json!([shared, pages, stats])),
         hash(&json!(["agents", minute])),
         hash(&json!([
             "agents",
@@ -269,13 +269,7 @@ fn signatures(
             weather["usable"],
             weather["stale"]
         ])),
-        hash(&json!([
-            shared,
-            stats,
-            (elapsed / 45.) as u64,
-            (elapsed / 30.) as u64,
-            metrics
-        ])),
+        hash(&json!([shared, stats, (elapsed / 30.) as u64, metrics])),
     ];
     let mut count = 0;
     let mut semantic = keys.clone();
@@ -1087,7 +1081,7 @@ pub fn small_animation(root: &Path, v: &Value, s: &Value) -> Result<(Vec<u8>, us
         }
     }
     // The original single classic card falls back to a still when its working
-    // flower cannot fit; scene/carousel failures retain their previous image.
+    // dot field cannot fit; scene/carousel failures retain their previous image.
     if classic {
         let frame = TimedFrame {
             image: render::render_small(root, &snapshot, s, 0., 0.)?.image,
@@ -1472,8 +1466,7 @@ fn run_small(root: &Path) -> Result<()> {
                         "clock" => 1.0,
                         "system" => 0.5,
                         "pet" => 0.1,
-                        "sky" | "garden" => 0.2,
-                        "matrix" => 0.15,
+                        "sky" => 0.2,
                         _ => 0.16,
                     }
                 };
@@ -1994,7 +1987,7 @@ mod tests {
     }
     #[test]
     fn transition_direction_tracks_pages_and_preserves_animation_toggle() {
-        let meta = json!({"transition_key":"next-page","elapsed_seconds":12,"flower_phase":0.5});
+        let meta = json!({"transition_key":"next-page","elapsed_seconds":12,"dot_phase":0.5});
         assert_eq!(small_transition_direction("", &meta, "work", true), None);
         assert_eq!(
             small_transition_direction("next-page", &meta, "work", true),

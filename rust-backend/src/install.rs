@@ -67,7 +67,7 @@ pub fn install(root: &Path, source: &Path, dry: bool) -> Result<Value> {
             fs::Permissions::from_mode(0o700),
         )?;
     }
-    for folder in ["fonts", "icons", "licenses"] {
+    for folder in ["fonts", "icons", "licenses", "visuals"] {
         let src = source.join(folder);
         if src.is_dir() {
             tree(&src, &root.join(folder))?;

@@ -48,7 +48,9 @@ class TimesGateClockTests(unittest.TestCase):
             self.assertGreaterEqual(top, 3)
             self.assertLessEqual(right, 120)
             self.assertLessEqual(bottom, 125)
-            self.assertGreaterEqual(bottom - top, 118)
+            self.assertGreaterEqual(bottom - top, 107)
+            # Separate circular pixels retain black gaps between each dot row.
+            self.assertIsNone(image.crop((0, 23, 128, 26)).getbbox())
 
     def test_soft_pulse_keeps_digits_still_and_dots_dim_but_visible(self):
         frames = [render_clock_panels(timestamp(3, 27), colon_level=level)

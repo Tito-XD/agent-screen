@@ -21,7 +21,7 @@ class BackendInstallTests(unittest.TestCase):
         self.source.mkdir()
         for name in ("screen.py", "times_gate.py", "control.py", "test_demo.py"):
             (self.source / name).write_text(name)
-        for name in ("runtime/times-gate", "previews", "fonts", "icons", "licenses", "firmware", "control-app"):
+        for name in ("runtime/times-gate", "previews", "fonts", "icons", "licenses", "visuals", "firmware", "control-app"):
             (self.source / name).mkdir(parents=True, exist_ok=True)
         (self.source / "runtime/times-gate/config.json").write_text('{"local_token":456789}')
         os.chmod(self.source / "runtime/times-gate/config.json", 0o600)
@@ -29,6 +29,7 @@ class BackendInstallTests(unittest.TestCase):
         (self.source / "runtime/settings.json").write_text('{"brightness":25}')
         (self.source / "previews/current.png").write_bytes(b"preview")
         (self.source / "fonts/font.otf").write_bytes(b"font")
+        (self.source / "visuals/dot-matrix.json").write_text('{"font":{"width":5,"height":7}}')
         (self.source / "firmware/credentials.local.json").write_text('{"key":"private-key"}')
         (self.source / "firmware/main.cpp").write_text("not installed")
 
@@ -41,6 +42,7 @@ class BackendInstallTests(unittest.TestCase):
         self.assertNotIn("456789", json.dumps(review))
         self.assertNotIn("private-key", json.dumps(review))
         self.assertTrue(review["needs_native_credentials"])
+        self.assertIn("visuals", review["asset_directories"])
 
     def test_first_install_preserves_private_data_and_retains_source_backups(self):
         result = installer.install(self.source, self.target)
@@ -57,6 +59,8 @@ class BackendInstallTests(unittest.TestCase):
         self.assertEqual((self.source / "firmware/credentials.local.json").read_text(), '{"key":"private-key"}')
         self.assertFalse((self.target / "firmware").exists())
         self.assertFalse((self.target / "control-app").exists())
+        self.assertEqual((self.target / "visuals/dot-matrix.json").read_bytes(),
+                         (self.source / "visuals/dot-matrix.json").read_bytes())
         self.assertFalse((self.target / "test_demo.py").exists())
         meta = json.loads((self.target / "runtime/services/installation.json").read_text())
         self.assertEqual(meta["backend_root"], str(self.target))

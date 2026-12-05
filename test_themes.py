@@ -67,5 +67,41 @@ class IdleMotionTests(unittest.TestCase):
                 self.assertEqual(image.n_frames, 1)
 
 
+class ThemeRetirementTests(unittest.TestCase):
+    def test_removed_scenes_cannot_be_selected_or_rendered(self):
+        self.assertEqual(set(themes.SCENES), {"clock", "system", "sky"})
+        self.assertEqual(themes.WORK_THEMES, ("classic",))
+        self.assertEqual(set(themes.IDLE_THEMES), {"clock", "system", "sky", "pet"})
+
+    def test_saved_retired_themes_render_the_safe_replacement(self):
+        view = {"mode": "work", "now": 1794063600, "pages": [
+            {"source": "codex", "state": "working", "title": "保留真实任务"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expected = themes.render_scene(view, root / "classic.png", {"work_theme": "classic"})
+            for old in themes.RETIRED_WORK_THEMES:
+                path = themes.render_scene(view, root / (old + ".png"), {"work_theme": old})
+                self.assertEqual(path.read_bytes(), expected.read_bytes())
+            view["mode"] = "idle"
+            expected = themes.render_scene(view, root / "clock.png", {"idle_theme": "clock"})
+            for old in themes.RETIRED_IDLE_THEMES:
+                path = themes.render_scene(view, root / (old + ".png"), {"idle_theme": old})
+                self.assertEqual(path.read_bytes(), expected.read_bytes())
+
+    def test_unknown_theme_still_reports_invalid_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                themes.render_scene({"mode": "idle"}, Path(directory) / "invalid.png",
+                                    {"idle_theme": "not-a-theme"})
+
+    def test_python_pet_fallback_matches_sky(self):
+        view = {"mode": "idle", "now": 1794063600, "pages": []}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pet = themes.render_scene(view, root / "pet.png", {"idle_theme": "pet"})
+            sky = themes.render_scene(view, root / "sky.png", {"idle_theme": "sky"})
+            self.assertEqual(pet.read_bytes(), sky.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

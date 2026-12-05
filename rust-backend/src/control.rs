@@ -244,9 +244,8 @@ fn validate_settings(v: &Value) -> Result<()> {
         "颜色模式无效"
     );
     ensure!(
-        ["classic", "fireflies", "weather", "sand", "pushbox"].contains(&string(&v["work_theme"]))
-            && ["clock", "system", "sky", "pet", "lava", "matrix", "garden", "aquarium"]
-                .contains(&string(&v["idle_theme"])),
+        v["work_theme"] == "classic"
+            && ["clock", "system", "sky", "pet"].contains(&string(&v["idle_theme"])),
         "主题无效"
     );
     let c = string(&v["custom_color"]);
@@ -265,6 +264,7 @@ fn update(root: &Path, values: &Value) -> Result<Value> {
     {
         after[k] = v.clone()
     }
+    common::migrate_retired_themes(&mut after);
     validate_settings(&after)?;
     after["custom_color"] = json!(string(&after["custom_color"]).to_uppercase());
     if before["brightness"] != after["brightness"] {
@@ -578,8 +578,37 @@ mod tests {
         assert!(validate_settings(&v).is_ok());
         v["idle_theme"] = json!("pet");
         assert!(validate_settings(&v).is_ok());
+        for (key, removed) in [
+            ("work_theme", "fireflies"),
+            ("work_theme", "weather"),
+            ("work_theme", "sand"),
+            ("work_theme", "pushbox"),
+            ("idle_theme", "lava"),
+            ("idle_theme", "matrix"),
+            ("idle_theme", "garden"),
+            ("idle_theme", "aquarium"),
+        ] {
+            let mut invalid = v.clone();
+            invalid[key] = json!(removed);
+            assert!(validate_settings(&invalid).is_err());
+        }
         v["token"] = json!("x");
         assert!(validate_settings(&v).is_err());
+    }
+    #[test]
+    fn settings_update_migrates_retired_themes_but_rejects_unknown_names() {
+        let root = tempfile::tempdir().unwrap();
+        let result = update(
+            root.path(),
+            &json!({"work_theme":"fireflies","idle_theme":"lava","show_title":false}),
+        )
+        .unwrap();
+        assert_eq!(result["settings"]["work_theme"], "classic");
+        assert_eq!(result["settings"]["idle_theme"], "clock");
+        assert_eq!(result["settings"]["show_title"], false);
+        let before = read_json(root.path().join("runtime/settings.json"));
+        assert!(update(root.path(), &json!({"idle_theme":"typo"})).is_err());
+        assert_eq!(read_json(root.path().join("runtime/settings.json")), before);
     }
     #[test]
     fn metadata_is_not_live_activity() {

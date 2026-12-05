@@ -1,0 +1,71 @@
+Dots Engine — adopted Orbit pattern, evaluator and 5x7 clock numerals
+Source: https://dotsengine.dev/r/dot-matrix.json
+License source: https://dotsengine.dev/license
+Retrieved: 2026-12-05; license page effective December 1, 2026.
+
+MIT License
+
+Copyright (c) 2026 Dobroslav Radosavljevič
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+"Commons Clause" License Condition v1.0
+
+The Software is provided to you by the Licensor under the License, as defined
+below, subject to the following condition.
+
+Without limiting other conditions in the License, the grant of rights under
+the License will not include, and the License does not grant to you, the right
+to Sell the Software.
+
+For purposes of the foregoing, "Sell" means practicing any or all of the rights
+granted to you under the License to provide to third parties, for a fee or
+other consideration (including without limitation fees for hosting or
+consulting/ support services related to the Software), a product or service
+whose value derives, entirely or substantially, from the functionality of the
+Software.
+
+Any license notice or attribution required by the License must also include
+this Commons Clause License Condition notice.
+
+Software: the Dots Engine items
+License: MIT
+Licensor: Dobroslav Radosavljevič
+
+Additional permissions published by the licensor on the source license page:
+
+- Paid products and services. The Commons Clause says that "Sell" includes
+  fees for hosting, consulting, or support. You may still charge for an end
+  product that contains items, and for client work, hosting, consulting, and
+  support on an end product. The value of what you charge for must not come
+  entirely or mostly from the items themselves.
+- No notice in your files. The MIT license asks you to keep the copyright and
+  license notice in your copies. You do not have to. The files that we ship
+  carry no notice, and this page is the notice. You may add one if you want.
+
+Scope in Agent Screen:
+
+visuals/dot-matrix.json contains the selected 5x7 glyph data and Orbit scene
+parameters. The native Orbit evaluator and dot numerals in
+rust-backend/src/render/dots.rs and dot_matrix.py are adaptations. Generated
+STANDBY_TIME data in firmware/src/standby_font.h derives from the same glyphs.
+The independent application, device protocols and other original code retain
+their project license; MiSans date glyphs and other assets retain their own
+licenses. These Dots Engine portions are not offered under plain MIT alone.
+The Commons Clause is not an OSI open source license.

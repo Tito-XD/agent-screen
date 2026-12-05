@@ -3,17 +3,9 @@ use chrono::Timelike;
 
 pub(super) fn scene<'a>(a: &'a Assets, v: &Value, name: &str, phase: f64) -> Canvas<'a> {
     match name {
-        "fireflies" => fireflies(a, v, phase),
-        "weather" => weather(a, v, phase),
-        "sand" => sand(a, v, phase),
-        "pushbox" => pushbox(a, v, phase),
         "clock" => clock(a, v),
         "system" => system(a, v, phase, false),
         "sky" => sky(a, v, phase),
-        "lava" => lava(a, v, phase),
-        "matrix" => matrix(a, v, phase),
-        "garden" => garden(a, v, phase),
-        "aquarium" => aquarium(a, v, phase),
         _ => card(a, v),
     }
 }
@@ -32,290 +24,31 @@ fn base<'a>(a: &'a Assets, v: &Value, right: Option<String>) -> Canvas<'a> {
     }
     c
 }
-fn agents(v: &Value) -> Vec<(String, String, Color, String)> {
-    let mut out = vec![];
-    for p in pages(v) {
-        let state = string(&p["state"]);
-        if state != "working" && !needs(state) {
-            continue;
-        }
-        let key = canonical(string(&p["source"]));
-        if !key.is_empty() && !out.iter().any(|(k, _, _, _)| k == &key) {
-            let (label, color) = identity(&key);
-            out.push((key, label, color, state.to_string()));
-        }
-        if out.len() == 6 {
-            break;
-        }
-    }
-    out
-}
-fn per_source(v: &Value) -> Vec<(String, f64)> {
-    let mut out = vec![];
-    if let Some(data) = v["stats"]["per_source"].as_object() {
-        for (s, value) in data {
-            let seconds = if value.is_object() {
-                ["seconds", "today_seconds", "work_seconds"]
-                    .iter()
-                    .find_map(|k| value.get(k))
-                    .map(num)
-                    .unwrap_or(0.)
-            } else {
-                num(value)
-            };
-            if seconds > 0. {
-                out.push((canonical(s), seconds));
-            }
-        }
-    }
-    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out.truncate(6);
-    out
-}
-fn legend(c: &mut Canvas<'_>, agents: &[(String, String, Color, String)]) {
-    for (i, (source, label, color, _)) in agents.iter().take(6).enumerate() {
-        let x = 12 + (i % 3) as i32 * 76;
-        let y = 196 + (i / 3) as i32 * 22;
-        if !c.icon(source, 14, x, y) {
-            c.rect(
-                (x + 2) as f64,
-                (y + 2) as f64,
-                (x + 11) as f64,
-                (y + 11) as f64,
-                *color,
-            );
-        }
-        c.elide(
-            label,
-            (x + 18) as f64,
-            (y + 1) as f64,
-            10,
-            *color,
-            false,
-            55.,
-        );
-    }
-}
 fn seconds(v: &Value, phase: f64) -> f64 {
     num(&v["now"]) + phase * number(&v["_animation_seconds"], 60.)
-}
-fn idle_phase(v: &Value, phase: f64, period: f64) -> f64 {
-    if v["_native_scene"].as_bool() == Some(false) {
-        phase
-    } else {
-        (seconds(v, phase) / period).rem_euclid(1.)
-    }
-}
-
-fn fireflies<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let agents = agents(v);
-    let mut c = base(a, v, Some(format!("{} Agent", agents.len())));
-    for i in 0..34 {
-        let x = (9 + i * 7) as f64;
-        let h = (4 + (i * 13) % 17) as f64;
-        c.line(
-            &[(x, 185.), (x + (i % 3) as f64 - 1., 185. - h)],
-            rgb("#466440"),
-            1.,
-        );
-    }
-    for (x, y) in [(31, 58), (104, 48), (197, 57), (157, 88), (64, 108)] {
-        c.pixel(x, y, rgb("#53594D"));
-    }
-    c.ellipse(199., 45., 211., 57., rgb("#D6DEC1"));
-    c.ellipse(204., 42., 214., 53., BG);
-    for (i, (_, _, color, state)) in agents.iter().enumerate() {
-        let angle = phase * TAU + i as f64 * 2.2;
-        let x = 40. + (i % 3) as f64 * 78. + angle.sin() * 11.;
-        let y = if needs(state) {
-            166.
-        } else {
-            80. + (i / 3) as f64 * 58. + (angle * 2. + i as f64).cos() * 9.
-        };
-        let p = (1. + angle.sin()) / 2.;
-        c.circle(x, y, 13., mix(*color, 0.13 + p * 0.08, BG));
-        c.circle(x, y, 6., mix(*color, 0.55 + p * 0.45, BG));
-        c.ellipse(x - 7., y - 11., x - 1., y - 7., rgb("#9DA38B"));
-        c.ellipse(x + 1., y - 11., x + 7., y - 7., rgb("#9DA38B"));
-        c.rect(x - 1., y - 10., x + 1., y - 6., rgb("#D6DEC1"));
-    }
-    legend(&mut c, &agents);
-    c
-}
-fn weather<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let pages = pages(v);
-    let working = pages
-        .iter()
-        .filter(|p| string(&p["state"]) == "working")
-        .count();
-    let attention = pages.iter().filter(|p| needs(string(&p["state"]))).count();
-    let agents = agents(v);
-    let colors: Vec<_> = if agents.is_empty() {
-        vec![rgb("#90B5EA")]
-    } else {
-        agents.iter().map(|a| a.2).collect()
-    };
-    let mut c = base(a, v, Some(format!("{working} 工作中")));
-    c.grid((13, 46, 225, 180), 6);
-    for i in 0..(working * 10).min(72) {
-        let x = (18 + (i * 37) % 204) as f64;
-        let y = 48. + (i as f64 * 23. + phase * 136.).rem_euclid(136.);
-        c.rect(
-            x,
-            y,
-            x + 1.,
-            y + 3.,
-            mix(colors[i % colors.len()], 0.5 + (i % 3) as f64 * 0.2, BG),
-        );
-    }
-    if attention > 0 && phase < 0.18 {
-        c.line(
-            &[(150., 51.), (139., 76.), (151., 73.), (139., 100.)],
-            rgb("#F4D774"),
-            3.,
-        );
-    }
-    if working == 0 {
-        c.circle(120., 103., 20., rgb("#DBCE8D"));
-        for i in 0..8 {
-            let angle = i as f64 * TAU / 8.;
-            c.line(
-                &[
-                    (120. + angle.cos() * 27., 103. + angle.sin() * 27.),
-                    (120. + angle.cos() * 33., 103. + angle.sin() * 33.),
-                ],
-                rgb("#DBCE8D"),
-                2.,
-            );
-        }
-    }
-    legend(&mut c, &agents);
-    c
-}
-fn sand<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let mut c = base(a, v, Some(duration(num(&v["stats"]["today_seconds"]))));
-    c.grid((12, 48, 228, 224), 6);
-    let records = per_source(v);
-    let total = records.iter().map(|r| r.1).sum::<f64>();
-    if total > 0. {
-        for y in (98..226).step_by(5) {
-            let width = (y - 90) as f64 * 0.8;
-            let fraction = 1. - ((y - 98) as f64 / 127.).powi(2);
-            let mut cumulative = 0.;
-            let mut color = identity(&records.last().unwrap().0).1;
-            for (source, seconds) in &records {
-                cumulative += seconds / total;
-                if fraction <= cumulative {
-                    color = identity(source).1;
-                    break;
-                }
-            }
-            for x in (12..230).step_by(5) {
-                if ((x - 120) as f64).abs() < width {
-                    c.ellipse(x as f64, y as f64, x as f64 + 2., y as f64 + 2., color);
-                }
-            }
-        }
-    }
-    for (i, (source, secs)) in records.iter().enumerate() {
-        let x = 117. + (i * 7 % 9) as f64;
-        let y = 51. + (phase * 66. + i as f64 * 13.).rem_euclid(66.);
-        c.rect(x, y, x + 2., y + 2., identity(source).1);
-        let x = 12 + (i / 3) as i32 * 110;
-        let y = 42 + (i % 3) as i32 * 18;
-        let color = identity(source).1;
-        if !c.icon(source, 12, x, y) {
-            c.ellipse(
-                (x + 2) as f64,
-                (y + 2) as f64,
-                (x + 9) as f64,
-                (y + 9) as f64,
-                color,
-            );
-        }
-        c.elide(
-            &identity(source).0,
-            (x + 16) as f64,
-            y as f64,
-            10,
-            color,
-            false,
-            47.,
-        );
-        c.elide(
-            &duration(*secs),
-            (x + 66) as f64,
-            y as f64,
-            10,
-            color,
-            false,
-            40.,
-        );
-    }
-    c
-}
-fn pushbox<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let agents = agents(v);
-    let mut c = base(a, v, Some(format!("{} Agent", agents.len())));
-    let mut attention = 0;
-    for (i, (source, _, color, state)) in agents.iter().enumerate() {
-        let y = 53. + i as f64 * 27.;
-        c.line(&[(42., y + 16.), (226., y + 16.)], rgb("#3D433B"), 1.);
-        c.icon(source, 17, 13, y as i32 - 1);
-        let held = needs(state);
-        let x = if held {
-            attention += 1;
-            65. + i as f64 * 9.
-        } else {
-            55. + (1. + (phase * TAU + i as f64 * 0.9).sin()) * 63.
-        };
-        c.ellipse(x - 7., y, x + 5., y + 12., *color);
-        c.pixel((x + if held { 0. } else { 2. }) as i32, (y + 4.) as i32, BG);
-        c.outline(x + 8., y - 1., x + 23., y + 14., *color, 2.);
-        c.line(
-            &[(x + 10., y + 12.), (x + 21., y + 1.)],
-            mix(*color, 0.65, BG),
-            1.,
-        );
-        c.ring(220., y + 9., 5., rgb("#5B7B48"));
-    }
-    if attention > 0 {
-        c.text(
-            &format!("{attention} 待你处理"),
-            12.,
-            219.,
-            12,
-            ORANGE,
-            false,
-        );
-    }
-    c
 }
 fn clock<'a>(a: &'a Assets, v: &Value) -> Canvas<'a> {
     let mut c = Canvas::new(240, a);
     let n = when(v);
-    c.text(&n.format("%H").to_string(), 12., 27., 76, WHITE, true);
-    c.text(&n.format("%M").to_string(), 12., 105., 76, WHITE, true);
-    for i in 0..12 {
-        let angle = i as f64 * TAU / 12. - PI / 2.;
-        c.circle(
-            188. + angle.cos() * 27.,
-            126. + angle.sin() * 27.,
-            1.,
-            mix(GREEN, 0.3, BG),
-        );
-    }
-    let second = num(&v["now"]).floor().rem_euclid(60.);
-    let angle = second * TAU / 60. - PI / 2.;
-    c.line(
-        &[
-            (188., 126.),
-            (188. + angle.cos() * 23., 126. + angle.sin() * 23.),
-        ],
-        GREEN,
-        2.,
+    dots::text(
+        &mut c,
+        &n.format("%H").to_string(),
+        12.,
+        27.,
+        10.,
+        3.4,
+        WHITE,
     );
-    c.circle(188., 126., 2., GREEN);
+    dots::text(
+        &mut c,
+        &n.format("%M").to_string(),
+        12.,
+        105.,
+        10.,
+        3.4,
+        WHITE,
+    );
+    dots::seconds(&mut c, num(&v["now"]), (188., 126.), 27.);
     c.text(&date(v), 13., 211., 17, GREEN, false);
     c
 }
@@ -894,157 +627,6 @@ pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage) -> Canvas<'a>
     c
 }
 
-fn lava<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let phase = idle_phase(v, phase, 24.);
-    let cpu = v["metrics"]["cpu"]
-        .as_f64()
-        .filter(|v| v.is_finite())
-        .map(|n| n.clamp(0., 100.));
-    let mut c = base(
-        a,
-        v,
-        Some(
-            cpu.map(|n| format!("CPU {n:.0}%"))
-                .unwrap_or("CPU —".into()),
-        ),
-    );
-    let warm = mix(rgb("#F16C3B"), cpu.unwrap_or(0.) / 100., rgb("#D6B359"));
-    let blobs: Vec<_> = (0..4)
-        .map(|i| {
-            let angle = phase * TAU * if i == 2 { 2. } else { 1. } + i as f64 * 1.7;
-            (
-                50. + i as f64 * 47. + angle.sin() * 15.,
-                135. + (angle + i as f64).cos() * 57.,
-                23. + (i % 2) as f64 * 10.,
-            )
-        })
-        .collect();
-    for y in (48..228).step_by(5) {
-        for x in (12..230).step_by(5) {
-            let field = blobs
-                .iter()
-                .map(|(bx, by, r)| {
-                    r * r / (25. + (x as f64 - bx).powi(2) + (y as f64 - by).powi(2))
-                })
-                .sum::<f64>();
-            let color = if field > 0.68 {
-                mix(warm, 0.42 + 0.48 * (1. - (y - 48) as f64 / 180.), BG)
-            } else {
-                GRID
-            };
-            c.ellipse(x as f64, y as f64, x as f64 + 2., y as f64 + 2., color);
-        }
-    }
-    c
-}
-fn matrix<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let phase = idle_phase(v, phase, 18.);
-    let mut c = base(a, v, Some(date(v)));
-    c.grid((12, 46, 228, 228), 6);
-    for column in 0..18 {
-        let x = 14 + column * 12;
-        let head =
-            (phase * 31. * if column % 5 == 0 { 2. } else { 1. } + column as f64 * 13.) as i32 % 31;
-        let length = 3 + column % 5;
-        for trail in 0..length {
-            let y = 47 + (head - trail).rem_euclid(31) * 6;
-            let color = if trail == 0 {
-                rgb("#E7F4CB")
-            } else {
-                mix(GREEN, 0.8 * (1. - trail as f64 / length as f64), BG)
-            };
-            c.rect(x as f64, y as f64, x as f64 + 2., y as f64 + 2., color);
-            if (column + trail) % 3 == 0 {
-                c.pixel(x + 4, y + 1, color);
-            }
-        }
-    }
-    c
-}
-fn garden<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let phase = idle_phase(v, phase, 24.);
-    let total = count(&v["stats"]["completed_today"]);
-    let mut c = base(a, v, Some(date(v)));
-    c.elide(&total.to_string(), 12., 43., 48, WHITE, true, 135.);
-    c.text("朵", 164., 68., 17, MUTED, false);
-    for x in (12..229).step_by(5) {
-        c.ellipse(x as f64, 221., x as f64 + 2., 223., rgb("#596345"));
-    }
-    let records = per_source(v);
-    let colors: Vec<_> = if records.is_empty() {
-        vec![GREEN, PURPLE, ORANGE, rgb("#E2EBC8")]
-    } else {
-        records.iter().map(|r| identity(&r.0).1).collect()
-    };
-    let visible = total.min(24);
-    for index in 0..visible {
-        let x = 23. + (index % 12) as f64 * 17.;
-        let top = 136. + (index * 29 % 58) as f64 - (index / 12) as f64 * 21.;
-        let sway = (phase * TAU * if index % 3 == 0 { 3. } else { 2. } + index as f64).sin() * 1.6;
-        c.line(&[(x, 219.), (x + sway, top)], rgb("#687B4E"), 1.);
-        let color = colors[index % colors.len()];
-        for petal in 0..5 {
-            let angle = petal as f64 * TAU / 5.;
-            c.circle(
-                x + sway + 4. * angle.sin(),
-                top + 4. * angle.cos(),
-                3.,
-                color,
-            );
-        }
-        c.circle(x + sway, top, 2., rgb("#EBE7BD"));
-    }
-    if total > visible {
-        c.right(
-            &format!("+{}", total - visible),
-            106.,
-            12,
-            MUTED,
-            false,
-            12.,
-        );
-    }
-    c
-}
-fn aquarium<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
-    let phase = idle_phase(v, phase, 24.);
-    let total = count(&v["stats"]["completed_today"]);
-    let mut c = base(a, v, Some(format!("{total} 条鱼")));
-    c.line(&[(12., 44.), (228., 44.)], rgb("#333F3A"), 1.);
-    for x in (12..229).step_by(5) {
-        c.rect(x as f64, 225., x as f64 + 2., 227., rgb("#5A614E"));
-    }
-    for i in 0..5 {
-        let x = 22. + i as f64 * 45.;
-        for j in 0..7 + i % 4 {
-            let px = x + (j as f64 * 0.8 + phase * TAU * 4.).sin() * 2.;
-            let y = 219. - j as f64 * 5.;
-            c.ellipse(px, y, px + 2., y + 2., rgb("#526F42"));
-        }
-    }
-    let colors = [
-        rgb("#F3A44B"),
-        rgb("#E6EBCF"),
-        rgb("#A3ADEA"),
-        rgb("#9BC9BF"),
-    ];
-    for index in 0..total.min(16) {
-        let x = (index as f64 * 61. + phase * 264.).rem_euclid(264.) - 12.;
-        let y = 68. + (index * 31 % 112) as f64 + (phase * TAU * 2. + index as f64).sin() * 2.;
-        let color = colors[index % 4];
-        c.ellipse(x - 7., y - 4., x + 7., y + 4., color);
-        c.polygon(&[(x - 6., y), (x - 11., y - 4.), (x - 11., y + 4.)], color);
-        c.pixel((x + 4.) as i32, (y - 1.) as i32, BG);
-    }
-    for i in 0..3 {
-        let y = 205. - (phase * 292. + i as f64 * 47.).rem_euclid(146.);
-        c.ring(209. + i as f64 * 4., y + 2., 2., rgb("#647572"));
-    }
-    if total > 16 {
-        c.text(&format!("+{}", total - 16), 12., 49., 11, MUTED, false);
-    }
-    c
-}
 fn card<'a>(a: &'a Assets, v: &Value) -> Canvas<'a> {
     let mut c = base(a, v, None);
     match mode(v) {

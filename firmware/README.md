@@ -26,9 +26,10 @@ Git. Keep them private: distributing a binary also distributes its provisioned k
 The build uses `../previews/offline.png` when present, otherwise it keeps the
 bundled generic `src/offline_frame.h`. A clean clone does not need private previews.
 Use `--offline-image /path/to/240x240.png` to supply a different fallback.
-`generate_standby_font.py` also subsets the bundled MiSans Bold/Medium into
-RGB565 RLE glyphs in program flash: 72px time and 18px date/weekday. No font
-filesystem is installed on the device.
+`generate_standby_font.py` bakes the shared 5×7 dot-matrix time numerals and
+18px MiSans date/weekday into RGB565 RLE glyphs in program flash. The time
+glyphs come from `../visuals/dot-matrix.json` under the Dots Engine license;
+MiSans retains its own font license. No font filesystem is installed on the device.
 
 `dist/agent-screen-ultra.bin` is the raw OTA application image.
 `dist/agent-screen-ultra.bin.gz` is its deterministic gzip wrapper; this is only
@@ -161,7 +162,7 @@ frame. A recurrent 100ms deadline also aborts an interrupted multipart connectio
 so a sleeping computer cannot leave the synchronous HTTP parser stalled forever.
 The precompiled offline picture is then rendered without a host request. At 60
 seconds after the last accepted heartbeat/frame (or boot without any host), it
-switches to a native MiSans HH:MM clock with date and weekday. The authenticated host syncs local wall time on
+switches to a native round-dot HH:MM clock with a MiSans date and weekday. The authenticated host syncs local wall time on
 each heartbeat; the ESP advances it independently during host sleep or Wi-Fi loss,
 including across `millis()` rollover. It redraws only when the minute changes.
 The bottom panel holds host-rendered MiSans city, temperature, condition, daily

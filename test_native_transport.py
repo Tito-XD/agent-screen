@@ -103,7 +103,7 @@ class PatchPlanTests(unittest.TestCase):
         current = Image.new("RGB", (240, 240), (255, 255, 255))
         self.assertEqual(native.changed_rectangles(current, previous), [])
 
-    def test_compact_flower_remains_one_request_and_dense_scene_does_not_fragment(self):
+    def test_compact_dot_animation_remains_one_request_and_dense_scene_does_not_fragment(self):
         previous = Image.new("RGB", (240, 240))
         current = previous.copy()
         current.putpixel((160, 100), (255, 255, 255))
