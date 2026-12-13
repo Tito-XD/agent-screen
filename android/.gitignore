@@ -1,0 +1,4 @@
+.local/
+dist/
+local.properties
+.gradle/

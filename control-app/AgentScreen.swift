@@ -11,6 +11,25 @@ private struct DisplaySettings: Codable {
     var work_theme = "classic"
     var dot_pattern = "agent_status"
     var idle_theme = "clock"
+    var android_theme = "auto"
+    var android_orientation = "auto"
+    var android_brightness = 0
+    var android_night_dim = true
+    var android_layout = "single"
+    var android_fps = 30
+
+    func changes(from baseline: DisplaySettings) -> [String: Any] {
+        // Compare the encoded fields so adding a control cannot accidentally
+        // restore an unrelated setting changed on another display.
+        guard let encoded = try? JSONEncoder().encode(self),
+              let original = try? JSONEncoder().encode(baseline),
+              let values = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+              let before = try? JSONSerialization.jsonObject(with: original) as? [String: Any] else { return [:] }
+        return values.filter { key, value in
+            guard let current = value as? NSObject, let previous = before[key] as? NSObject else { return true }
+            return !current.isEqual(previous)
+        }
+    }
 }
 
 private struct PetOption: Equatable {
@@ -174,20 +193,61 @@ private enum BackendError: LocalizedError {
 }
 
 private final class Backend {
-    let script: URL
+    // Offline UI snapshots must never fall back to installed device previews.
+    let runtime = CommandLine.arguments.contains("--snapshot-state")
+        ? BundledRuntime(home: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        : BundledRuntime()
+    var script: URL { runtime.executable }
+    private var bridge: Process?
+    private var startingBridge = false
+    var servingAndroid: Bool { bridge?.isRunning == true }
     var previewURL: URL {
         let root = script.deletingLastPathComponent()
         let animated = root.appendingPathComponent("runtime/rust-preview.gif")
         return FileManager.default.fileExists(atPath: animated.path)
             ? animated : root.appendingPathComponent("previews/current.png")
     }
-    init() {
-        // Installed copies keep using the same local bridge and its settings.
-        let developmentRoot = Bundle.main.bundleURL.deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let root = (Bundle.main.object(forInfoDictionaryKey: "AgentScreenRoot") as? String)
-            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? developmentRoot
-        script = root.appendingPathComponent("agent-screen")
+    func startAndroid(ready: @escaping (Bool) -> Void) {
+        guard !servingAndroid else { ready(true); return }
+        let process = Process()
+        let events = Pipe()
+        process.executableURL = script
+        process.arguments = ["android-bridge", "--root", runtime.root.path]
+        process.standardOutput = events
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() }
+        catch { ready(false); return }
+        bridge = process
+        startingBridge = true
+        // Confirm that our child owns the port before sending any pairing material.
+        DispatchQueue.global(qos: .utility).async {
+            let input = events.fileHandleForReading
+            var line = Data()
+            while line.count < 1024 && !line.contains(10) {
+                let bytes = input.availableData
+                if bytes.isEmpty { break }
+                line.append(bytes)
+            }
+            let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+            let listening = event?["event"] as? String == "listening"
+            DispatchQueue.main.async {
+                guard self.bridge === process, self.startingBridge else { return }
+                self.startingBridge = false
+                if !listening { self.stopAndroid() }
+                ready(listening && process.isRunning)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            guard self.bridge === process, self.startingBridge else { return }
+            self.stopAndroid()
+            ready(false)
+        }
+    }
+
+    func stopAndroid() {
+        startingBridge = false
+        if servingAndroid { bridge?.terminate() }
+        bridge = nil
     }
 
     func request(_ action: String, settings: DisplaySettings? = nil, payload: [String: Any]? = nil,
@@ -259,6 +319,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var deviceBrightness: Int?
     private var dirty = false
     private var editRevision = 0
+    private var settingsWriteRevision = 0
+    private var settingsBaseline = DisplaySettings()
     private var updatingControls = false
     private var operationError: String?
     private var rows: [AgentRow] = []
@@ -309,6 +371,19 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let petPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let dotPatternValues = ["agent_status", "thinking"]
     private let idleThemeValues = ["clock", "system", "sky", "pet"]
+    private let androidTheme = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let usbConnect = NSButton(title: "安装并连接", target: nil, action: nil)
+    private let usbMessage = NSTextField(wrappingLabelWithString: "")
+    private let androidOrientation = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let androidBrightness = NSSlider(value: 0, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let androidBrightnessValue = NSTextField(labelWithString: "—")
+    private let androidNightDim = NSButton(checkboxWithTitle: "夜间调暗", target: nil, action: nil)
+    private let androidLayout = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let androidFPS = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let androidThemeValues = ["auto", "clock", "system", "sky", "pet"]
+    private let androidOrientationValues = ["auto", "portrait", "landscape", "reverse_portrait", "reverse_landscape"]
+    private let androidLayoutValues = ["single", "dual", "triple", "strip", "quad"]
+    private let androidFPSValues = [15, 30, 60]
     private let weatherToggle = NSButton(checkboxWithTitle: "天气反馈", target: nil, action: nil)
     private let weatherCityLabel = NSTextField(labelWithString: "武汉")
     private let weatherSummary = NSTextField(labelWithString: "正在读取…")
@@ -367,8 +442,31 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
             return
         }
         NSApp.setActivationPolicy(.regular)
+        let firstLaunch = backend.runtime.packaged && !FileManager.default.fileExists(atPath: backend.script.path)
+        do {
+            try backend.runtime.prepare()
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.messageText = "无法安装 Agent Screen 后台"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         makeMenu()
         makeWindow()
+        if firstLaunch { showAndroidDevices() }
+        if backend.runtime.packaged {
+            if !FileManager.default.fileExists(atPath: backend.runtime.root.appendingPathComponent("previews/themes/classic.png").path) {
+                backend.request("preview-themes") { [weak self] _ in self?.refresh() }
+            }
+            if backend.runtime.paired {
+                usbConnect.isEnabled = false
+                backend.startAndroid { [weak self] ready in
+                    self?.usbConnect.isEnabled = true
+                    self?.usbMessage.stringValue = ready ? "已配对。重新插线后，点「安装并连接」。" : "Android 连接未启动，请检查端口 18404 是否被占用。"
+                }
+            }
+        }
         refresh()
         timer = Timer.scheduledTimer(timeInterval: 3, target: self,
                                     selector: #selector(refresh), userInfo: nil, repeats: true)
@@ -506,8 +604,11 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         try png.write(to: url, options: .atomic)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { timer?.invalidate() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !backend.servingAndroid }
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        backend.stopAndroid()
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         ensureWindowSize()
         window.makeKeyAndOrderFront(nil)
@@ -636,6 +737,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Agent Screen"
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -865,10 +967,51 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         themes.alignment = .top
         themes.distribution = .fillEqually
         content.addArrangedSubview(themes)
+        let android = makeAndroidCard()
+        content.addArrangedSubview(android)
         content.addArrangedSubview(divider)
         content.addArrangedSubview(weather)
-        stretch([controls, themes, divider, weather], in: content)
+        stretch([controls, themes, android, divider, weather], in: content)
         return scrollPage(content, padding: 2)
+    }
+
+    private func makeAndroidCard() -> NSView {
+        let card = vertical(spacing: 12)
+        card.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.035).cgColor
+        let heading = label("Android")
+        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        let usb = NSButton(title: "USB 连接…", target: self, action: #selector(showAndroidDevices))
+        let header = horizontal([heading, NSView(), usb])
+        androidTheme.addItems(withTitles: ["自动", "时钟", "系统", "天空", "宠物"])
+        androidOrientation.addItems(withTitles: ["自动", "0°", "90°", "180°", "270°"])
+        androidLayout.addItems(withTitles: ["单屏", "双屏并排", "三屏并排", "四屏并排", "四宫格"])
+        androidFPS.addItems(withTitles: ["15 FPS", "30 FPS", "60 FPS"])
+        for menu in [androidTheme, androidOrientation, androidLayout, androidFPS] {
+            menu.target = self
+            menu.action = #selector(settingsChanged(_:))
+        }
+        androidTheme.setAccessibilityLabel("Android 主题")
+        androidOrientation.setAccessibilityLabel("Android 屏幕方向")
+        androidLayout.setAccessibilityLabel("Android 屏幕布局")
+        androidFPS.setAccessibilityLabel("Android 目标帧率")
+        androidNightDim.target = self
+        androidNightDim.action = #selector(settingsChanged(_:))
+        androidNightDim.setAccessibilityLabel("Android 夜间调暗")
+        androidBrightness.setAccessibilityLabel("Android 亮度，0 跟随系统")
+        let themeLabel = label("主题")
+        themeLabel.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        let modeRow = horizontal([themeLabel, androidTheme, label("方向"), androidOrientation], spacing: 12)
+        let brightnessRow = sliderRow("亮度", slider: androidBrightness, value: androidBrightnessValue)
+        androidBrightness.setAccessibilityLabel("Android 亮度，0 跟随系统")
+        let layoutLabel = label("布局")
+        layoutLabel.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        let layoutRow = horizontal([layoutLabel, androidLayout, label("帧率"), androidFPS], spacing: 12)
+        for row in [header, modeRow, layoutRow, brightnessRow, androidNightDim] { card.addArrangedSubview(row) }
+        stretch([header, modeRow, layoutRow, brightnessRow, androidNightDim], in: card)
+        return card
     }
 
     private func providerLink(_ title: String, url: String) -> NSTextField {
@@ -1147,8 +1290,93 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         return card
     }
 
+    @objc private func showAndroidDevices() {
+        navigation.selectedSegment = 3
+        changePage()
+        (pages[3] as? NSScrollView)?.documentView?.scroll(.zero)
+    }
+
+    private func makeAndroidDevice() -> NSView {
+        let title = label("Android · USB")
+        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        usbMessage.stringValue = "在开发者选项中打开 USB 调试，用数据线连接 Mac，解锁设备后点「允许」。"
+        usbMessage.textColor = .secondaryLabelColor
+        usbMessage.font = .systemFont(ofSize: 13)
+        usbMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let instructions = vertical([title, usbMessage], spacing: 6)
+        stretch([usbMessage], in: instructions)
+        instructions.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        usbConnect.target = self
+        usbConnect.action = #selector(connectAndroid)
+        usbConnect.controlSize = .large
+        usbConnect.setContentHuggingPriority(.required, for: .horizontal)
+        usbConnect.setContentCompressionResistancePriority(.required, for: .horizontal)
+        usbConnect.setAccessibilityLabel("安装并连接 Android 版 Agent Screen")
+        return horizontal([instructions, usbConnect], spacing: 20)
+    }
+
+    @objc private func connectAndroid() {
+        let runtime = backend.runtime
+        guard FileManager.default.fileExists(atPath: runtime.apk.path) else {
+            usbMessage.stringValue = "未找到 APK。请安装完整的 Mac 版，或在源码目录运行 android/build.sh。"
+            return
+        }
+        guard let adb = AndroidUSB.findADB(root: runtime.root) else {
+            let alert = NSAlert()
+            alert.messageText = "Mac 需要 Android 平台工具"
+            alert.informativeText = "下载后解压，把 platform-tools 文件夹放到这里打开的目录，再点「安装并连接」。"
+            alert.addButton(withTitle: "打开下载页和目录")
+            alert.addButton(withTitle: "取消")
+            alert.beginSheetModal(for: window) { response in
+                guard response == .alertFirstButtonReturn else { return }
+                NSWorkspace.shared.open(runtime.root)
+                NSWorkspace.shared.open(URL(string: "https://developer.android.com/tools/releases/platform-tools")!)
+            }
+            return
+        }
+        usbConnect.isEnabled = false
+        usbMessage.textColor = .secondaryLabelColor
+        usbMessage.stringValue = "请在 Android 设备上确认 USB 调试和安装。"
+        backend.startAndroid { [weak self] ready in
+            guard let self = self else { return }
+            guard ready else {
+                self.usbConnect.isEnabled = true
+                self.usbMessage.stringValue = "Android 连接未启动，请检查端口 18404 是否被占用。"
+                return
+            }
+            self.installAndroid(adb: adb)
+        }
+    }
+
+    private func installAndroid(adb: URL) {
+        let runtime = backend.runtime
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try AndroidUSB.connect(adb: adb, apk: runtime.apk, tokenFile: runtime.token) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.usbConnect.isEnabled = true
+                switch result {
+                case .success:
+                    self.usbMessage.stringValue = "已配对。重新插线后，点「安装并连接」。"
+                    do { try runtime.markPaired() }
+                    catch { self.usbMessage.stringValue = "已配对，但未能保存连接记录。下次打开 App 请重新连接。" }
+                    self.usbMessage.textColor = .systemGreen
+                case .failure(let error):
+                    if !runtime.paired { self.backend.stopAndroid() }
+                    self.usbMessage.stringValue = error.localizedDescription
+                    self.usbMessage.textColor = .systemRed
+                }
+            }
+        }
+    }
+
     private func makeDevicesPage() -> NSView {
         let content = vertical(spacing: 24)
+        let android = makeAndroidDevice()
+        let divider = separator()
+        content.addArrangedSubview(android)
+        content.addArrangedSubview(divider)
+        stretch([android, divider], in: content)
         for (index, controls) in displayControls.enumerated() {
             controls.title.font = .systemFont(ofSize: 18, weight: .semibold)
             controls.status.font = .systemFont(ofSize: 12)
@@ -1749,6 +1977,12 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         value.work_theme = "classic"
         value.dot_pattern = dotPatternValues[max(0, min(dotPatternValues.count - 1, dotPattern.indexOfSelectedItem))]
         value.idle_theme = idleThemeValues[max(0, min(idleThemeValues.count - 1, idleTheme.indexOfSelectedItem))]
+        value.android_theme = androidThemeValues[max(0, min(androidThemeValues.count - 1, androidTheme.indexOfSelectedItem))]
+        value.android_orientation = androidOrientationValues[max(0, min(androidOrientationValues.count - 1, androidOrientation.indexOfSelectedItem))]
+        value.android_brightness = Int(androidBrightness.doubleValue.rounded())
+        value.android_night_dim = androidNightDim.state == .on
+        value.android_layout = androidLayoutValues[max(0, min(androidLayoutValues.count - 1, androidLayout.indexOfSelectedItem))]
+        value.android_fps = androidFPSValues[max(0, min(androidFPSValues.count - 1, androidFPS.indexOfSelectedItem))]
         return value
     }
 
@@ -1762,12 +1996,21 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         colorMode.selectItem(at: value["color_mode"] as? String == "custom" ? 1 : 0)
         dotPattern.selectItem(at: dotPatternValues.firstIndex(of: value["dot_pattern"] as? String ?? "agent_status") ?? 0)
         idleTheme.selectItem(at: idleThemeValues.firstIndex(of: value["idle_theme"] as? String ?? "clock") ?? 0)
+        androidTheme.selectItem(at: androidThemeValues.firstIndex(of: value["android_theme"] as? String ?? "auto") ?? 0)
+        androidOrientation.selectItem(at: androidOrientationValues.firstIndex(of: value["android_orientation"] as? String ?? "auto") ?? 0)
+        androidBrightness.doubleValue = Double(value["android_brightness"] as? Int ?? 0)
+        androidNightDim.state = value["android_night_dim"] as? Bool == false ? .off : .on
+        androidLayout.selectItem(at: androidLayoutValues.firstIndex(of: value["android_layout"] as? String ?? "single") ?? 0)
+        androidFPS.selectItem(at: androidFPSValues.firstIndex(of: value["android_fps"] as? Int ?? 30) ?? 1)
         if let hex = value["custom_color"] as? String, hex.count == 7,
            let number = UInt32(hex.dropFirst(), radix: 16) {
             colorWell.color = NSColor(srgbRed: CGFloat((number >> 16) & 255) / 255,
                                       green: CGFloat((number >> 8) & 255) / 255,
                                       blue: CGFloat(number & 255) / 255, alpha: 1)
+        } else {
+            colorWell.color = .white
         }
+        settingsBaseline = currentSettings()
         updateControlLabels()
     }
 
@@ -1775,6 +2018,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         fontValue.stringValue = hasSettings ? String(Int(fontSlider.doubleValue.rounded())) : "—"
         let requested = Int(brightnessSlider.doubleValue.rounded())
         brightnessValue.stringValue = hasSettings ? "\(Int((Double(requested) / 255 * 100).rounded()))%" : "—"
+        let handheldBrightness = Int(androidBrightness.doubleValue.rounded())
+        androidBrightnessValue.stringValue = hasSettings ? (handheldBrightness == 0 ? "系统" : "\(handheldBrightness)%") : "—"
         if deviceReachable, let actual = deviceBrightness {
             let percent = Int((Double(actual) / 255 * 100).rounded())
             brightnessValue.toolTip = "设备当前亮度：\(percent)%"
@@ -1803,7 +2048,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateGrokControls()
         applyButton.isHidden = navigation.selectedSegment != 1 && !dirty
         dirtyLabel.stringValue = dirty ? "未应用更改" : ""
-        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, dotPattern, idleTheme] {
+        for control: NSControl in [fontSlider, brightnessSlider, titleToggle, animationToggle, colorMode, dotPattern, idleTheme,
+                                  androidTheme, androidOrientation, androidBrightness, androidNightDim, androidLayout, androidFPS] {
             control.isEnabled = hasStatus && hasSettings
         }
         updateControlLabels()
@@ -1821,7 +2067,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func settingsChanged(_ sender: Any?) {
         guard !updatingControls else { return }
         editRevision += 1
-        dirty = true
+        dirty = !currentSettings().changes(from: settingsBaseline).isEmpty
         operationError = nil
         updateControlLabels()
         updateButtons()
@@ -1835,6 +2081,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         let weatherRevision = weatherConfigRevision
         let servicesRevision = deviceRevision
         let petsRevision = petRevision
+        let displayRevision = settingsWriteRevision
         backend.request("status") { [weak self] result in
             guard let self = self else { return }
             self.statusPending = false
@@ -1843,7 +2090,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
                 self.showSnapshot(data,
                                   includeWeather: weatherRevision == self.weatherConfigRevision && !self.weatherActionPending,
                                   includeDevices: servicesRevision == self.deviceRevision && !self.actionPending,
-                                  includePets: petsRevision == self.petRevision && !self.actionPending)
+                                  includePets: petsRevision == self.petRevision && !self.actionPending,
+                                  includeSettings: displayRevision == self.settingsWriteRevision && !self.actionPending)
             case .failure(let error):
                 self.hasStatus = false
                 self.deviceReachable = false
@@ -1857,7 +2105,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func showSnapshot(_ data: [String: Any], includeWeather: Bool = true, includeDevices: Bool = true,
-                              includePets: Bool = true) {
+                              includePets: Bool = true, includeSettings: Bool = true) {
         let firstSnapshot = !hasStatus
         hasStatus = true
         running = data["running"] as? Bool ?? false
@@ -1923,7 +2171,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         currentLabel.toolTip = screen["updated_at"] as? String
         currentProjectLabel.isHidden = true
-        if !hasSettings || (!dirty && !actionPending), let settings = data["settings"] as? [String: Any] {
+        if includeSettings, !hasSettings || (!dirty && !actionPending), let settings = data["settings"] as? [String: Any] {
             hasSettings = true
             showSettings(settings)
         }
@@ -1952,14 +2200,26 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func applySettings() {
         guard hasStatus && hasSettings && dirty && !actionPending else { return }
         let revision = editRevision
+        let submitted = currentSettings()
+        let patch = submitted.changes(from: settingsBaseline)
+        guard !patch.isEmpty else { dirty = false; updateButtons(); return }
+        settingsWriteRevision += 1
         actionPending = true
         updateButtons()
-        backend.request("set", settings: currentSettings()) { [weak self] result in
+        backend.request("set", payload: patch) { [weak self] result in
             guard let self = self else { return }
             self.actionPending = false
+            self.settingsWriteRevision += 1
             switch result {
-            case .success:
-                if revision == self.editRevision { self.dirty = false }
+            case .success(let data):
+                // Edits made during the request remain a draft relative to the
+                // submitted controls, never relative to unseen remote changes.
+                self.settingsBaseline = submitted
+                self.dirty = revision != self.editRevision
+                    && !self.currentSettings().changes(from: submitted).isEmpty
+                if !self.dirty, let settings = data["settings"] as? [String: Any] {
+                    self.showSettings(settings)
+                }
                 self.operationError = nil
                 self.showError(nil)
             case .failure(let error):

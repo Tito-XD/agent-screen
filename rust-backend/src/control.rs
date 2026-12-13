@@ -6,10 +6,12 @@ use crate::{
     weather, worker,
 };
 use anyhow::{bail, ensure, Result};
+use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 fn input(max: u64) -> Result<Value> {
@@ -217,27 +219,21 @@ fn validate_settings(v: &Value) -> Result<()> {
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("设置格式无效"))?;
     ensure!(
-        obj.keys().all(|k| [
-            "font_size",
-            "brightness",
-            "show_title",
-            "animation",
-            "color_mode",
-            "custom_color",
-            "work_theme",
-            "idle_theme",
-            "dot_pattern"
-        ]
-        .contains(&k.as_str())),
+        obj.keys()
+            .all(|k| common::DISPLAY_SETTING_FIELDS.contains(&k.as_str())),
         "设置格式无效"
     );
-    for (k, lo, hi) in [("font_size", 60, 82), ("brightness", 1, 255)] {
+    for (k, lo, hi) in [
+        ("font_size", 60, 82),
+        ("brightness", 1, 255),
+        ("android_brightness", 0, 100),
+    ] {
         ensure!(
             v[k].as_i64().is_some_and(|n| n >= lo && n <= hi),
             "{k}超出范围"
         );
     }
-    for k in ["show_title", "animation"] {
+    for k in ["show_title", "animation", "android_night_dim"] {
         ensure!(v[k].is_boolean(), "{k}必须是开关值");
     }
     ensure!(
@@ -253,6 +249,30 @@ fn validate_settings(v: &Value) -> Result<()> {
         common::DOT_PATTERNS.contains(&string(&v["dot_pattern"])),
         "点阵动画无效"
     );
+    ensure!(
+        common::ANDROID_THEMES.contains(&string(&v["android_theme"])),
+        "掌机主题无效"
+    );
+    ensure!(
+        common::ANDROID_ORIENTATIONS.contains(&string(&v["android_orientation"])),
+        "掌机方向无效"
+    );
+    ensure!(
+        v["android_poll_ms"]
+            .as_u64()
+            .is_some_and(|n| [250, 500, 1000].contains(&n)),
+        "掌机刷新间隔无效"
+    );
+    ensure!(
+        common::ANDROID_LAYOUTS.contains(&string(&v["android_layout"])),
+        "掌机布局无效"
+    );
+    ensure!(
+        v["android_fps"]
+            .as_u64()
+            .is_some_and(|n| [15, 30, 60].contains(&n)),
+        "掌机帧率无效"
+    );
     let c = string(&v["custom_color"]);
     ensure!(
         c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()),
@@ -260,7 +280,40 @@ fn validate_settings(v: &Value) -> Result<()> {
     );
     Ok(())
 }
-fn update(root: &Path, values: &Value) -> Result<Value> {
+pub(crate) fn normalize_settings_patch(values: &Value) -> Result<Value> {
+    let values = values
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("设置格式无效"))?;
+    let mut probe = common::default_settings();
+    for (key, value) in values {
+        probe[key] = value.clone();
+    }
+    common::migrate_retired_themes(&mut probe);
+    validate_settings(&probe)?;
+    probe["custom_color"] = json!(string(&probe["custom_color"]).to_uppercase());
+    Ok(Value::Object(
+        values
+            .keys()
+            .map(|key| (key.clone(), probe[key].clone()))
+            .collect(),
+    ))
+}
+
+pub(crate) fn update(root: &Path, values: &Value) -> Result<Value> {
+    let values = normalize_settings_patch(values)?;
+    let runtime = root.join("runtime");
+    fs::create_dir_all(&runtime)?;
+    // CLI, the native App and the Android bridge share this lock. Reading must
+    // happen inside it so simultaneous partial patches never overwrite peers.
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(runtime.join("settings.lock"))?;
+    lock.lock_exclusive()?;
     let before = common::settings(root);
     let mut after = before.clone();
     for (k, v) in values
@@ -648,6 +701,116 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn android_settings_patch_preserves_old_preferences_and_never_changes_small_brightness() {
+        let root = tempfile::tempdir().unwrap();
+        // An old installation has no Android keys. A modern client must fill
+        // defaults without rewriting its other display preferences.
+        write_json(
+            root.path().join("runtime/settings.json"),
+            &json!({"brightness":73,"font_size":70,"idle_theme":"pet"}),
+        )
+        .unwrap();
+        let changed = update(root.path(), &json!({"android_orientation":"reverse_landscape","android_brightness":44,"android_poll_ms":500})).unwrap();
+        assert_eq!(changed["settings"]["brightness"], 73);
+        assert_eq!(changed["settings"]["android_brightness"], 44);
+        assert_eq!(changed["settings"]["android_night_dim"], true);
+        let old_client = update(root.path(), &json!({"font_size":74,"show_title":false})).unwrap();
+        assert_eq!(
+            old_client["settings"]["android_orientation"],
+            "reverse_landscape"
+        );
+        assert_eq!(old_client["settings"]["android_poll_ms"], 500);
+        assert_eq!(old_client["settings"]["idle_theme"], "pet");
+        assert_eq!(old_client["settings"]["brightness"], 73);
+    }
+
+    #[test]
+    fn android_settings_validate_enums_types_and_ranges_without_partial_writes() {
+        let root = tempfile::tempdir().unwrap();
+        update(root.path(), &json!({"android_theme":"sky"})).unwrap();
+        let before = read_json(root.path().join("runtime/settings.json"));
+        for patch in [
+            json!({"android_theme":"matrix"}),
+            json!({"android_orientation":"sideways"}),
+            json!({"android_brightness":-1}),
+            json!({"android_brightness":101}),
+            json!({"android_brightness":30.5}),
+            json!({"android_night_dim":1}),
+            json!({"android_poll_ms":251}),
+            json!({"android_poll_ms":"250"}),
+            json!({"android_layout":"grid3"}),
+            json!({"android_fps":24}),
+            json!({"android_fps":"60"}),
+            json!({"device":"smalltv"}),
+            json!({"android_theme":null}),
+        ] {
+            assert!(update(root.path(), &patch).is_err(), "{patch}");
+            assert_eq!(read_json(root.path().join("runtime/settings.json")), before);
+        }
+        for orientation in common::ANDROID_ORIENTATIONS {
+            assert!(normalize_settings_patch(&json!({"android_orientation":orientation})).is_ok());
+        }
+        for theme in common::ANDROID_THEMES {
+            assert!(normalize_settings_patch(&json!({"android_theme":theme})).is_ok());
+        }
+        for layout in common::ANDROID_LAYOUTS {
+            assert!(normalize_settings_patch(&json!({"android_layout":layout})).is_ok());
+        }
+        for fps in [15, 30, 60] {
+            assert!(normalize_settings_patch(&json!({"android_fps":fps})).is_ok());
+        }
+    }
+
+    #[test]
+    fn concurrent_settings_clients_merge_under_the_same_file_lock() {
+        use std::sync::{mpsc, Arc, Barrier};
+        use std::time::Duration;
+        let root = tempfile::tempdir().unwrap();
+        update(root.path(), &json!({"show_title":true})).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.path().join("runtime/settings.lock"))
+            .unwrap();
+        held.lock_exclusive().unwrap();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let path = root.path().to_owned();
+        let blocked = std::thread::spawn(move || {
+            ready_tx.send(()).unwrap();
+            done_tx
+                .send(update(&path, &json!({"android_orientation":"landscape"})).is_ok())
+                .unwrap();
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "A second client bypassed the shared settings lock"
+        );
+        fs2::FileExt::unlock(&held).unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        blocked.join().unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let clients: Vec<_> = [json!({"android_brightness":64}), json!({"font_size":72})]
+            .into_iter()
+            .map(|patch| {
+                let path = root.path().to_owned();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    update(&path, &patch).unwrap();
+                })
+            })
+            .collect();
+        for client in clients {
+            client.join().unwrap();
+        }
+        let final_settings = common::settings(root.path());
+        assert_eq!(final_settings["android_orientation"], "landscape");
+        assert_eq!(final_settings["android_brightness"], 64);
+        assert_eq!(final_settings["font_size"], 72);
     }
     #[test]
     fn metadata_is_not_live_activity() {

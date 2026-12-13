@@ -78,9 +78,43 @@ pub fn string(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
+pub const DISPLAY_SETTING_FIELDS: &[&str] = &[
+    "font_size",
+    "brightness",
+    "show_title",
+    "animation",
+    "color_mode",
+    "custom_color",
+    "work_theme",
+    "idle_theme",
+    "dot_pattern",
+    "android_theme",
+    "android_orientation",
+    "android_brightness",
+    "android_night_dim",
+    "android_poll_ms",
+    "android_layout",
+    "android_fps",
+];
+pub const ANDROID_THEMES: &[&str] = &["auto", "clock", "system", "sky", "pet"];
+pub const ANDROID_LAYOUTS: &[&str] = &["single", "dual", "triple", "strip", "quad"];
+pub const ANDROID_ORIENTATIONS: &[&str] = &[
+    "auto",
+    "portrait",
+    "landscape",
+    "reverse_portrait",
+    "reverse_landscape",
+];
+
+pub fn default_settings() -> Value {
+    json!({"font_size":76,"brightness":191,"show_title":true,"animation":true,
+        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock","dot_pattern":"agent_status",
+        "android_theme":"auto","android_orientation":"auto","android_brightness":0,"android_night_dim":true,"android_poll_ms":250,
+        "android_layout":"single","android_fps":30})
+}
+
 pub fn settings(root: &Path) -> Value {
-    let mut settings = json!({"font_size":76,"brightness":191,"show_title":true,"animation":true,
-        "color_mode":"agent","custom_color":"#FFFFFF","work_theme":"classic","idle_theme":"clock","dot_pattern":"agent_status"});
+    let mut settings = default_settings();
     if let Some(values) = read_json(root.join("runtime/settings.json")).as_object() {
         for (key, value) in values {
             settings[key] = value.clone();

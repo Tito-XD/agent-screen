@@ -2,15 +2,24 @@ use super::*;
 use chrono::Timelike;
 
 pub(super) fn scene<'a>(a: &'a Assets, v: &Value, name: &str, phase: f64) -> Canvas<'a> {
+    scene_native(a, v, name, phase, 240)
+}
+pub(super) fn scene_native<'a>(
+    a: &'a Assets,
+    v: &Value,
+    name: &str,
+    phase: f64,
+    pixel_size: u32,
+) -> Canvas<'a> {
     match name {
-        "clock" => clock(a, v),
-        "system" => system(a, v, phase, false),
-        "sky" => sky(a, v, phase),
-        _ => card(a, v),
+        "clock" => clock(a, v, pixel_size),
+        "system" => system_native(a, v, phase, false, pixel_size),
+        "sky" => sky(a, v, phase, pixel_size),
+        _ => card(a, v, pixel_size),
     }
 }
-fn base<'a>(a: &'a Assets, v: &Value, right: Option<String>) -> Canvas<'a> {
-    let mut c = Canvas::new(240, a);
+fn base<'a>(a: &'a Assets, v: &Value, right: Option<String>, pixel_size: u32) -> Canvas<'a> {
+    let mut c = Canvas::scaled(240, pixel_size, a);
     c.text(
         &when(v).format("%H:%M").to_string(),
         12.,
@@ -27,8 +36,8 @@ fn base<'a>(a: &'a Assets, v: &Value, right: Option<String>) -> Canvas<'a> {
 fn seconds(v: &Value, phase: f64) -> f64 {
     num(&v["now"]) + phase * number(&v["_animation_seconds"], 60.)
 }
-fn clock<'a>(a: &'a Assets, v: &Value) -> Canvas<'a> {
-    let mut c = Canvas::new(240, a);
+fn clock<'a>(a: &'a Assets, v: &Value, pixel_size: u32) -> Canvas<'a> {
+    let mut c = Canvas::scaled(240, pixel_size, a);
     let n = when(v);
     dots::text(
         &mut c,
@@ -89,6 +98,15 @@ fn history(v: &Value, key: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 pub(super) fn system<'a>(a: &'a Assets, v: &Value, phase: f64, small: bool) -> Canvas<'a> {
+    system_native(a, v, phase, small, 240)
+}
+fn system_native<'a>(
+    a: &'a Assets,
+    v: &Value,
+    phase: f64,
+    small: bool,
+    pixel_size: u32,
+) -> Canvas<'a> {
     let cpu = v["metrics"]["cpu"]
         .as_f64()
         .filter(|n| n.is_finite())
@@ -102,7 +120,7 @@ pub(super) fn system<'a>(a: &'a Assets, v: &Value, phase: f64, small: bool) -> C
     let mut c = if small {
         Canvas::new(128, a)
     } else {
-        base(a, v, None)
+        base(a, v, None, pixel_size)
     };
     if small {
         c.text("CPU", 7., 6., 12, MUTED, false);
@@ -207,9 +225,25 @@ fn landscape(c: &mut Canvas<'_>) {
         BG,
     );
 }
-fn cloud(width: u32, dusk: bool, layer: usize, night: bool) -> RgbaImage {
-    let scale = 3;
-    let mut sprite = RgbaImage::new(width * scale, 24 * scale);
+fn cloud(width: u32, dusk: bool, layer: usize, night: bool, scale: f64) -> Arc<RgbaImage> {
+    type Key = (u32, bool, usize, bool, u32);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<RgbaImage>>>> = OnceLock::new();
+    let pixels = (width as f64 * scale).round().max(1.) as u32;
+    let key = (width, dusk, layer, night, pixels);
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
+    if let Some(sprite) = cache.get(&key) {
+        return sprite.clone();
+    }
+    // Preserve the original 3× supersampling at scale one. Native output
+    // rasterizes each ellipse directly at its requested physical resolution.
+    let raster_scale = if scale == 1. { 3. } else { scale.max(1.) * 2. };
+    let mut sprite = RgbaImage::new(
+        (width as f64 * raster_scale).round() as u32,
+        (24. * raster_scale).round() as u32,
+    );
     let color = if night {
         [111, 128, 151, 150 + layer as u8 * 15]
     } else if dusk {
@@ -224,10 +258,10 @@ fn cloud(width: u32, dusk: bool, layer: usize, night: bool) -> RgbaImage {
         (w * 0.35, 1., w * 0.70, 23.),
         (w * 0.58, 8., w * 0.89, 23.),
     ] {
-        let cx = ((x1 + x2) / 2. * 3.).round() as i32;
-        let cy = ((y1 + y2) / 2. * 3.).round() as i32;
-        let rx = ((x2 - x1) / 2. * 3.).round() as i32;
-        let ry = ((y2 - y1) / 2. * 3.).round() as i32;
+        let cx = ((x1 + x2) / 2. * raster_scale).round() as i32;
+        let cy = ((y1 + y2) / 2. * raster_scale).round() as i32;
+        let rx = ((x2 - x1) / 2. * raster_scale).round() as i32;
+        let ry = ((y2 - y1) / 2. * raster_scale).round() as i32;
         imageproc::drawing::draw_filled_ellipse_mut(
             &mut sprite,
             (cx, cy),
@@ -236,7 +270,17 @@ fn cloud(width: u32, dusk: bool, layer: usize, night: bool) -> RgbaImage {
             image::Rgba(color),
         );
     }
-    resize(&sprite, width, 24, FilterType::Lanczos3)
+    let sprite = Arc::new(resize(
+        &sprite,
+        pixels,
+        (24. * scale).round().max(1.) as u32,
+        FilterType::Lanczos3,
+    ));
+    if cache.len() >= 96 {
+        cache.clear();
+    }
+    cache.insert(key, sprite.clone());
+    sprite
 }
 fn sky_position(body: &Value) -> Option<(f64, f64)> {
     let alt = body["altitude_deg"].as_f64()?;
@@ -249,17 +293,20 @@ fn sky_position(body: &Value) -> Option<(f64, f64)> {
         (174. - alt.clamp(0., 90.) / 90. * 124.).round(),
     ))
 }
-fn moon(fraction: f64, tilt: f64, night: bool) -> RgbaImage {
-    let mut disc = RgbaImage::new(78, 78);
+fn moon(fraction: f64, tilt: f64, night: bool, scale: f64) -> RgbaImage {
+    let diameter = (26. * scale).round().max(1.) as u32;
+    let raster = if scale == 1. { 78 } else { diameter * 2 };
+    let mut disc = RgbaImage::new(raster, raster);
+    let radius = raster as f64 / 2.;
     let z = 2. * fraction.clamp(0., 1.) - 1.;
     let plane = (1. - z * z).max(0.).sqrt();
     let angle = tilt.to_radians();
     let lx = -angle.sin() * plane;
     let ly = angle.cos() * plane;
     for (py, row) in disc.rows_mut().enumerate() {
-        let v = 1. - (py as f64 + 0.5) / 39.;
+        let v = 1. - (py as f64 + 0.5) / radius;
         for (px, p) in row.enumerate() {
-            let u = (px as f64 + 0.5) / 39. - 1.;
+            let u = (px as f64 + 0.5) / radius - 1.;
             let distance = u * u + v * v;
             if distance <= 1. {
                 let lit = u * lx + v * ly + (1. - distance).sqrt() * z > 0.;
@@ -271,7 +318,7 @@ fn moon(fraction: f64, tilt: f64, night: bool) -> RgbaImage {
             }
         }
     }
-    resize(&disc, 26, 26, FilterType::Lanczos3)
+    resize(&disc, diameter, diameter, FilterType::Lanczos3)
 }
 fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
     if visibility < 0.02 {
@@ -287,15 +334,23 @@ fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
         return;
     }
     if let Some((x, y)) = sky_position(&astro["sun"]) {
-        let mut disc = RgbaImage::new(26, 26);
+        let diameter = (26. * c.scale).round().max(1.) as u32;
+        let mut disc = RgbaImage::new(diameter, diameter);
         imageproc::drawing::draw_filled_ellipse_mut(
             &mut disc,
-            (13, 13),
-            12,
-            12,
+            (
+                (13. * c.scale).round() as i32,
+                (13. * c.scale).round() as i32,
+            ),
+            (12. * c.scale).round() as i32,
+            (12. * c.scale).round() as i32,
             image::Rgba([233, 223, 172, (255. * visibility).round() as u8]),
         );
-        c.rgba(&disc, x as i32 - 13, y as i32 - 13);
+        c.rgba_pixels(
+            &disc,
+            ((x - 13.) * c.scale).round() as i32,
+            ((y - 13.) * c.scale).round() as i32,
+        );
     }
     let m = &astro["moon"];
     let fraction = num(&m["illuminated_fraction"]);
@@ -305,11 +360,16 @@ fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
                 (fraction * 1000.).round() / 1000.,
                 (num(&m["bright_limb_tilt_deg"]) / 3.).round() * 3.,
                 night,
+                c.scale,
             );
             for p in disc.pixels_mut() {
                 p[3] = (p[3] as f64 * visibility).round() as u8;
             }
-            c.rgba(&disc, x as i32 - 13, y as i32 - 13);
+            c.rgba_pixels(
+                &disc,
+                ((x - 13.) * c.scale).round() as i32,
+                ((y - 13.) * c.scale).round() as i32,
+            );
         }
     }
 }
@@ -349,7 +409,7 @@ fn precipitation(c: &mut Canvas<'_>, kind: &str, seconds: f64, wind: f64) {
         _ => {}
     }
 }
-fn sky<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
+fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> {
     let weather = &v["weather"];
     let astro = &weather["astronomy"];
     let altitude = astro["sun"]["geometric_altitude_deg"].as_f64();
@@ -400,7 +460,7 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
         top = mix(shade, bucket / 10. * 0.65, top);
         bottom = mix(shade, bucket / 10. * 0.8, bottom);
     }
-    let mut c = Canvas::new(240, a);
+    let mut c = Canvas::scaled(240, pixel_size, a);
     for y in (8..183).step_by(5) {
         let color = mix(bottom, (y - 8) as f64 / 175., top);
         for x in (8..232).step_by(5) {
@@ -505,8 +565,17 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64) -> Canvas<'a> {
     {
         let x =
             (seconds * velocity * speed + offset).rem_euclid(240. + *width as f64) - *width as f64;
-        let sprite = cloud(*width, dusk, i, night);
-        c.rgba(&sprite, x.round() as i32, *y);
+        let sprite = cloud(*width, dusk, i, night, c.scale);
+        let px = if c.scale == 1. {
+            x.round()
+        } else {
+            x * c.scale
+        };
+        c.rgba_pixels(
+            &sprite,
+            px.round() as i32,
+            (*y as f64 * c.scale).round() as i32,
+        );
     }
     precipitation(&mut c, kind, seconds, wx * (wind / 10.).min(4.));
     landscape(&mut c);
@@ -563,8 +632,8 @@ fn sky_clock_weather(c: &mut Canvas<'_>, v: &Value) {
     );
 }
 
-pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage) -> Canvas<'a> {
-    let mut c = Canvas::new(240, a);
+pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage, pixel_size: u32) -> Canvas<'a> {
+    let mut c = Canvas::scaled(240, pixel_size, a);
     let (w, h) = frame.dimensions();
     let scale = (228. / w as f64).min(228. / h as f64);
     let scaled;
@@ -627,8 +696,8 @@ pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage) -> Canvas<'a>
     c
 }
 
-fn card<'a>(a: &'a Assets, v: &Value) -> Canvas<'a> {
-    let mut c = base(a, v, None);
+fn card<'a>(a: &'a Assets, v: &Value, pixel_size: u32) -> Canvas<'a> {
+    let mut c = base(a, v, None, pixel_size);
     match mode(v) {
         "away" | "recap" => {
             c.right(

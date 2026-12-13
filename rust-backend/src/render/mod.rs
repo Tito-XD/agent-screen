@@ -240,18 +240,40 @@ impl Assets {
 struct Canvas<'a> {
     image: RgbImage,
     assets: &'a Assets,
+    /// Layout coordinates stay in the device's logical grid; rasterization
+    /// happens at the requested physical resolution, including font outlines.
+    scale: f64,
+    logical_size: f64,
 }
 impl<'a> Canvas<'a> {
     fn new(size: u32, assets: &'a Assets) -> Self {
+        Self::scaled(size, size, assets)
+    }
+    fn scaled(logical_size: u32, pixel_size: u32, assets: &'a Assets) -> Self {
         Self {
-            image: RgbImage::from_pixel(size, size, Rgb(BG)),
+            image: RgbImage::from_pixel(pixel_size, pixel_size, Rgb(BG)),
             assets,
+            scale: pixel_size as f64 / logical_size as f64,
+            logical_size: logical_size as f64,
         }
     }
     fn from(image: RgbImage, assets: &'a Assets) -> Self {
-        Self { image, assets }
+        let logical_size = image.width() as f64;
+        Self {
+            image,
+            assets,
+            scale: 1.,
+            logical_size,
+        }
     }
     fn pixel(&mut self, x: i32, y: i32, color: Color) {
+        if self.scale != 1. {
+            self.rect(x as f64, y as f64, x as f64, y as f64, color);
+            return;
+        }
+        self.pixel_raw(x, y, color);
+    }
+    fn pixel_raw(&mut self, x: i32, y: i32, color: Color) {
         if x >= 0 && y >= 0 && x < self.image.width() as i32 && y < self.image.height() as i32 {
             self.image.put_pixel(x as u32, y as u32, Rgb(color));
         }
@@ -259,17 +281,49 @@ impl<'a> Canvas<'a> {
     fn blend(&mut self, x: i32, y: i32, color: Color, alpha: f64) {
         if x >= 0 && y >= 0 && x < self.image.width() as i32 && y < self.image.height() as i32 {
             let old = self.image.get_pixel(x as u32, y as u32).0;
-            self.pixel(x, y, mix(color, alpha, old));
+            self.pixel_raw(x, y, mix(color, alpha, old));
         }
     }
     fn rect(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: Color) {
-        for y in (y1 as i32).max(0)..=(y2 as i32).min(self.image.height() as i32 - 1) {
-            for x in (x1 as i32).max(0)..=(x2 as i32).min(self.image.width() as i32 - 1) {
-                self.pixel(x, y, color);
+        let edge = if self.scale == 1. {
+            0.
+        } else {
+            self.scale - 1.
+        };
+        for y in ((y1 * self.scale) as i32).max(0)
+            ..=((y2 * self.scale + edge) as i32).min(self.image.height() as i32 - 1)
+        {
+            for x in ((x1 * self.scale) as i32).max(0)
+                ..=((x2 * self.scale + edge) as i32).min(self.image.width() as i32 - 1)
+            {
+                self.pixel_raw(x, y, color);
             }
         }
     }
     fn ellipse(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: Color) {
+        if self.scale != 1. {
+            let cx = (x1 + x2) / 2. * self.scale;
+            let cy = (y1 + y2) / 2. * self.scale;
+            let rx = (x2 - x1 + 1.) / 2. * self.scale;
+            let ry = (y2 - y1 + 1.) / 2. * self.scale;
+            if rx <= 0. || ry <= 0. {
+                return;
+            }
+            for y in ((cy - ry - 1.).floor() as i32).max(0)
+                ..=((cy + ry + 1.).ceil() as i32).min(self.image.height() as i32 - 1)
+            {
+                for x in ((cx - rx - 1.).floor() as i32).max(0)
+                    ..=((cx + rx + 1.).ceil() as i32).min(self.image.width() as i32 - 1)
+                {
+                    let distance = ((x as f64 - cx) / rx).hypot((y as f64 - cy) / ry);
+                    let coverage = ((1. - distance) * rx.min(ry) + 0.5).clamp(0., 1.);
+                    if coverage > 0. {
+                        self.blend(x, y, color, coverage);
+                    }
+                }
+            }
+            return;
+        }
         let cx = (x1 + x2) / 2.;
         let cy = (y1 + y2) / 2.;
         // The established pixel-art dot is a five-pixel diamond, matching the
@@ -300,11 +354,11 @@ impl<'a> Canvas<'a> {
     }
     fn line(&mut self, points: &[(f64, f64)], color: Color, width: f64) {
         for p in points.windows(2) {
-            if width <= 1. {
+            if width * self.scale <= 1. {
                 imageproc::drawing::draw_line_segment_mut(
                     &mut self.image,
-                    (p[0].0 as f32, p[0].1 as f32),
-                    (p[1].0 as f32, p[1].1 as f32),
+                    ((p[0].0 * self.scale) as f32, (p[0].1 * self.scale) as f32),
+                    ((p[1].0 * self.scale) as f32, (p[1].1 * self.scale) as f32),
                     Rgb(color),
                 );
             } else {
@@ -332,7 +386,9 @@ impl<'a> Canvas<'a> {
     fn polygon(&mut self, points: &[(f64, f64)], color: Color) {
         let p: Vec<_> = points
             .iter()
-            .map(|(x, y)| imageproc::point::Point::new(*x as i32, *y as i32))
+            .map(|(x, y)| {
+                imageproc::point::Point::new((*x * self.scale) as i32, (*y * self.scale) as i32)
+            })
             .collect();
         imageproc::drawing::draw_polygon_mut(&mut self.image, &p, Rgb(color));
     }
@@ -344,6 +400,23 @@ impl<'a> Canvas<'a> {
         );
     }
     fn rgba(&mut self, image: &RgbaImage, x: i32, y: i32) {
+        if self.scale != 1. {
+            let sprite = resize(
+                image,
+                (image.width() as f64 * self.scale).round().max(1.) as u32,
+                (image.height() as f64 * self.scale).round().max(1.) as u32,
+                FilterType::Nearest,
+            );
+            self.rgba_pixels(
+                &sprite,
+                (x as f64 * self.scale).round() as i32,
+                (y as f64 * self.scale).round() as i32,
+            );
+        } else {
+            self.rgba_pixels(image, x, y);
+        }
+    }
+    fn rgba_pixels(&mut self, image: &RgbaImage, x: i32, y: i32) {
         for (px, py, p) in image.enumerate_pixels() {
             if p[3] > 0 {
                 self.blend(
@@ -356,14 +429,23 @@ impl<'a> Canvas<'a> {
         }
     }
     fn icon(&mut self, source: &str, size: u32, x: i32, y: i32) -> bool {
-        if let Some(img) = self.assets.icon(source, size) {
-            self.rgba(&img, x, y + (size as i32 - img.height() as i32) / 2);
+        let physical_size = (size as f64 * self.scale).round().max(1.) as u32;
+        if let Some(img) = self.assets.icon(source, physical_size) {
+            self.rgba_pixels(
+                &img,
+                (x as f64 * self.scale).round() as i32,
+                (y as f64 * self.scale).round() as i32
+                    + (physical_size as i32 - img.height() as i32) / 2,
+            );
             true
         } else {
             false
         }
     }
     fn baseline(&mut self, text: &str, x: f64, y: f64, size: u16, color: Color, bold: bool) {
+        let size = (size as f64 * self.scale).round().max(1.) as u16;
+        let x = x * self.scale;
+        let y = y * self.scale;
         let mut advance = 0f32;
         let mut previous = None;
         for ch in text.chars() {
@@ -441,8 +523,7 @@ impl<'a> Canvas<'a> {
         self.text(&result, x, y, size, color, bold);
     }
     fn right(&mut self, text: &str, y: f64, size: u16, color: Color, bold: bool, pad: f64) {
-        let x =
-            self.image.width() as f64 - pad - self.assets.bounds(text, size, bold).advance as f64;
+        let x = self.logical_size - pad - self.assets.bounds(text, size, bold).advance as f64;
         self.text(text, x, y, size, color, bold);
     }
 }
@@ -1154,8 +1235,10 @@ fn classic<'a>(
     phase: f64,
     now: f64,
     header_width: f64,
+    pixel_size: u32,
+    native: bool,
 ) -> Canvas<'a> {
-    let mut c = Canvas::new(240, a);
+    let mut c = Canvas::scaled(240, pixel_size, a);
     let source = string(&page["source"]);
     let state = page["state"].as_str().unwrap_or("unknown");
     let fg = foreground(source, settings);
@@ -1246,11 +1329,29 @@ fn classic<'a>(
         top += b.height() as f64 + 4.;
     }
     if state == "working" {
+        let tile = if !native {
+            dot_animation(a, fg, settings, state, phase)
+        } else {
+            let pattern = crate::common::dot_pattern(string(&settings["dot_pattern"]));
+            let phase = if enabled(settings, "animation") {
+                phase
+            } else {
+                dots::representative_phase(pattern)
+            };
+            dots::pattern_native(
+                a,
+                fg,
+                pattern,
+                dots::scene(pattern, state),
+                phase,
+                (64. * c.scale).round().max(1.) as u32,
+            )
+        };
         image::imageops::overlay(
             &mut c.image,
-            &dot_animation(a, fg, settings, state, phase),
-            152,
-            104,
+            &tile,
+            (152. * c.scale).round() as i64,
+            (104. * c.scale).round() as i64,
         );
     }
     if let Some(progress) = progress {
@@ -1273,6 +1374,36 @@ pub fn render_small(
     settings: &Value,
     elapsed: f64,
     phase: f64,
+) -> Result<Panel> {
+    render_small_at(root, view, settings, elapsed, phase, 240, false)
+}
+
+/// Render at the destination resolution. Layout stays in a 240-unit coordinate
+/// system while fonts, circles and shapes are rasterized directly to pixels.
+/// Only original pixel-art sprites may use nearest-neighbour scaling.
+pub fn render_small_native(
+    root: &Path,
+    view: &Value,
+    settings: &Value,
+    elapsed: f64,
+    phase: f64,
+    pixel_size: u32,
+) -> Result<Panel> {
+    anyhow::ensure!(
+        (60..=1440).contains(&pixel_size),
+        "Native panel size must be 60–1440 pixels"
+    );
+    render_small_at(root, view, settings, elapsed, phase, pixel_size, true)
+}
+
+fn render_small_at(
+    root: &Path,
+    view: &Value,
+    settings: &Value,
+    elapsed: f64,
+    phase: f64,
+    pixel_size: u32,
+    native: bool,
 ) -> Result<Panel> {
     let a = assets(root)?;
     let elapsed = elapsed.max(0.);
@@ -1312,6 +1443,8 @@ pub fn render_small(
             phase,
             num(&view["now"]),
             header_width,
+            pixel_size,
+            native,
         );
         // Four 80ms feathered frames preserve the native carousel's original
         // 320ms reveal. Indicator dots remain anchored to the outgoing page.
@@ -1331,6 +1464,8 @@ pub fn render_small(
                 0.,
                 num(&view["now"]),
                 header_width,
+                pixel_size,
+                native,
             );
             let step = ((in_hold - hold) / (transition / steps))
                 .floor()
@@ -1339,7 +1474,7 @@ pub fn render_small(
             let width = if hold < 10. { 48. } else { 16. };
             let center = -width / 2. + (240. + width) * step / (steps + 1.);
             for (x, y, p) in c.image.enumerate_pixels_mut() {
-                let alpha = ((center + width / 2. - x as f64) / width).clamp(0., 1.);
+                let alpha = ((center + width / 2. - x as f64 / c.scale) / width).clamp(0., 1.);
                 *p = Rgb(mix(target.image.get_pixel(x, y).0, alpha, p.0));
             }
         }
@@ -1401,13 +1536,14 @@ pub fn render_small(
         None
     };
     let c = if let Some(frame) = &pet {
-        scenes::pet(&a, scene_view, frame)
+        scenes::pet(&a, scene_view, frame, pixel_size)
     } else {
-        scenes::scene(
+        scenes::scene_native(
             &a,
             scene_view,
             if theme == "pet" { "sky" } else { theme },
             phase,
+            pixel_size,
         )
     };
     Ok(panel(
@@ -1912,6 +2048,95 @@ mod tests {
         "metrics":{"cpu":43,"memory":81,"history":[{"at":1794137460.0,"cpu":23,"memory":80},{"at":1794137640.0,"cpu":43,"memory":81}]},
         "stats":{"today_seconds":3700,"completed_today":5,"per_source":{"codex":3200,"claude":500}},
         "weather":{"enabled":true,"usable":true,"city":{"name":"武汉"},"current":{"temperature_c":14,"weather_code":3,"condition":"多云","cloud_cover":90,"wind_speed_kmh":17,"wind_direction_deg":160}}})
+    }
+    #[test]
+    fn native_panels_rasterize_each_destination_and_keep_old_renderer_isolated() {
+        let root = root();
+        let settings = json!({"animation":false,"show_title":true,"dot_pattern":"agent_status"});
+        let source = view();
+        let legacy = render_small(&root, &source, &settings, 0., 0.).unwrap();
+        for size in [60, 180, 240, 360, 720] {
+            let native = render_small_native(&root, &source, &settings, 0., 0., size).unwrap();
+            assert_eq!(native.image.dimensions(), (size, size));
+            assert_eq!(native.meta["session_id"], legacy.meta["session_id"]);
+            assert!(native.image.pixels().any(|pixel| pixel.0 != BG));
+            if size != 240 {
+                assert_ne!(
+                    native.image,
+                    resize(&legacy.image, size, size, FilterType::Nearest),
+                    "native text/shapes must not be an enlarged 240px frame"
+                );
+            }
+        }
+        assert_eq!(
+            render_small(&root, &source, &settings, 0., 0.)
+                .unwrap()
+                .image,
+            legacy.image
+        );
+        assert!(render_small_native(&root, &source, &settings, 0., 0., 59).is_err());
+        assert!(render_small_native(&root, &source, &settings, 0., 0., 1441).is_err());
+    }
+
+    #[test]
+    fn native_scenes_and_font_outlines_use_destination_pixels() {
+        let root = root();
+        let a = assets(&root).unwrap();
+        let mut canvas = Canvas::scaled(240, 720, &a);
+        canvas.text("原生字体", 12., 12., 24, WHITE, false);
+        assert!(a
+            .glyphs
+            .lock()
+            .unwrap()
+            .items
+            .contains_key(&(false, 72, '原')));
+        let mut source = view();
+        source["mode"] = json!("idle");
+        for theme in ["clock", "system", "sky", "pet"] {
+            let settings = json!({"idle_theme":theme,"animation":false});
+            let old = render_small(&root, &source, &settings, 0., 0.).unwrap();
+            let native = render_small_native(&root, &source, &settings, 0., 0., 720).unwrap();
+            assert_eq!(native.image.dimensions(), (720, 720));
+            assert_ne!(
+                native.image,
+                resize(&old.image, 720, 720, FilterType::Nearest),
+                "{theme}"
+            );
+            assert_eq!(
+                render_small(&root, &source, &settings, 0., 0.)
+                    .unwrap()
+                    .image,
+                old.image
+            );
+        }
+    }
+
+    #[test]
+    fn native_animation_accepts_subframes_without_changing_legacy_quantization() {
+        let root = root();
+        let settings = json!({"animation":true,"dot_pattern":"thinking"});
+        let source = view();
+        let phase = 0.201;
+        let next = phase + 1. / 60. / dot_period_seconds();
+        assert_eq!(
+            render_small(&root, &source, &settings, 0., phase)
+                .unwrap()
+                .image,
+            render_small(&root, &source, &settings, 0., next)
+                .unwrap()
+                .image
+        );
+        for size in [180, 240, 360, 720] {
+            assert_ne!(
+                render_small_native(&root, &source, &settings, 0., phase, size)
+                    .unwrap()
+                    .image,
+                render_small_native(&root, &source, &settings, 0., next, size)
+                    .unwrap()
+                    .image,
+                "{size}px native dots should animate between legacy cached frames"
+            );
+        }
     }
     #[test]
     fn idle_pet_keeps_task_priority_clock_and_stable_transition() {

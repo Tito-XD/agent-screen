@@ -12,6 +12,7 @@
 | SmallTV Ultra | ESP8266 + ST7789，240×240，RGB565 全帧/局部刷新、离线时钟；保留原厂相册兼容路径 |
 | Times Gate HW400 | 5×128×128，逐词任务状态、按屏更新、五屏时钟 |
 | macOS App | 预览、显示设置、来源接入、设备启停和登录自启 |
+| Android | [原生 APK](android/README.md)，方屏、触屏/手柄、自动或手动旋转，与电脑 App 同步显示设置 |
 | 墨水屏 | 尚未适配；可复用状态采集，自行实现布局与设备刷新 |
 
 工作页保留文字状态，点阵动效仅保留 Dots Engine 首页的 Agent Status 和 Thinking，默认 Agent Status。待机可选点阵时钟、系统状态、天空或宠物。
@@ -19,6 +20,16 @@
 ![Agent Status 与 Thinking 点阵动画](docs/images/dot-loops.gif)
 
 正在等待用户的审批或问题会固定显示。统计来自实际观察到的会话事件，不用动画推断完成百分比。主机真正休眠时暂停采集和投送。
+
+## 用 Android 做小屏
+
+从 [Releases](https://github.com/Tito-XD/agent-screen/releases) 下载 Mac 压缩包，解压后将 **Agent Screen.app** 放入「应用程序」。App 内含后台、显示资源和 APK。
+
+1. 打开 App，进入「设备」。Mac 需要 adb，缺少时可按 App 提示安装 Android 平台工具。
+2. 在 Android 开发者选项中打开 USB 调试，用数据线连接 Mac，解锁设备并允许调试。
+3. 在 Mac 点「安装并连接」。配对完成后，到「显示」调整方向、布局和帧率。
+
+仅连接一台 Android 设备。拔线后再接入可重复第 3 步。退出 Mac App 会停止由它启动的 Android 连接。权限回传可按[说明](android/APPROVALS.md)单独启用。
 
 ## 先在本地运行
 
@@ -39,7 +50,16 @@ AGENT_SCREEN_ROOT="$demo_root" "$CARGO_TARGET_DIR/debug/agent-screen" \
 
 输出 `small.png` 和 `gate-1.png` 至 `gate-5.png`。朋友适配墨水屏从 [适配指南](docs/PORTING_EINK.md) 开始；它说明 `snapshot` 字段、现有适配模块、刷新策略和本地配置。
 
-## 安装现有 macOS 版本
+## 从源码打包或安装
+
+生成自带后台和 APK 的 Mac 压缩包，需要 [Android 构建环境](android/README.md)。包和 APK 分别输出到 `control-app/dist/`、`android/dist/`。
+
+```sh
+./android/build.sh
+zsh control-app/package.sh
+```
+
+单独开发桌面控制界面或部署原有小屏服务时，可分步安装。
 
 ```sh
 zsh rust-backend/install.sh --dry-run
@@ -56,6 +76,9 @@ zsh control-app/install.sh
 ```sh
 export CARGO_TARGET_DIR=/tmp/agent-screen-rust-target
 cargo test --locked --manifest-path rust-backend/Cargo.toml
+cargo build --locked --manifest-path rust-backend/Cargo.toml --bin agent-screen
+python3 -m unittest discover -s android -p 'test_*.py'
+python3 android/check-bridge.py
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m unittest discover -s . -p 'test_*.py'
@@ -74,6 +97,7 @@ Rust 的 HTTP 传输测试仅使用本机回环端口，需要运行环境允许
 | `rust-backend/src/transport.rs` | 两类设备的协议、确认与差分传输 |
 | `rust-backend/src/worker.rs`、`services.rs` | 显示循环与 macOS 服务管理 |
 | `control-app/` | Swift 原生 App |
+| `android/`、`rust-backend/src/android.rs` | Android APK、USB 配对、显示桥及共享设置接口 |
 | `firmware/` | SmallTV Ultra 固件与主机侧协议测试 |
 | 根目录 Python 文件 | 开发对照、离线测试、工具与历史回退实现 |
 

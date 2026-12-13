@@ -83,6 +83,9 @@ fn definition() -> &'static Definition {
 
 /// A round pixel-aligned dot with a one-pixel antialias edge, no glow.
 fn dot(c: &mut Canvas<'_>, x: f64, y: f64, radius: f64, color: Color) {
+    let x = x * c.scale;
+    let y = y * c.scale;
+    let radius = radius * c.scale;
     for py in (y - radius - 1.).floor() as i32..=(y + radius + 1.).ceil() as i32 {
         for px in (x - radius - 1.).floor() as i32..=(x + radius + 1.).ceil() as i32 {
             let coverage = (radius + 0.5 - (px as f64 - x).hypot(py as f64 - y)).clamp(0., 1.);
@@ -286,11 +289,22 @@ pub(super) fn pattern(
     scene: &str,
     phase: f64,
 ) -> RgbImage {
+    pattern_native(a, foreground, pattern, scene, phase, 64)
+}
+
+pub(super) fn pattern_native(
+    a: &Assets,
+    foreground: Color,
+    pattern: &str,
+    scene: &str,
+    phase: f64,
+    pixel_size: u32,
+) -> RgbImage {
     let spec = &definition().animation;
     let count = grid(pattern);
     let unit = 2. / (count - 1) as f64;
     let pitch = 64. / count as f64;
-    let mut c = Canvas::new(64, a);
+    let mut c = Canvas::scaled(64, pixel_size, a);
     for row in 0..count {
         for column in 0..count {
             let u = column as f64 * unit - 1.;

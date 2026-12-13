@@ -1,7 +1,13 @@
 [package]
 name = "agent-screen"
+default-run = "agent-screen"
+autobins = false
 version = "0.2.0"
 edition = "2021"
+
+[[bin]]
+name = "agent-screen"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
