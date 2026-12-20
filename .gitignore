@@ -1,5 +1,6 @@
 # Local device state, private assets and installation links
 /runtime
+/state/
 /previews
 /runtime.before-*/
 /previews.before-*/

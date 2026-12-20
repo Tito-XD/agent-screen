@@ -1,6 +1,10 @@
 # 适配自己的墨水屏
 
-当前主机端运行在 macOS，已实现 GeekMagic SmallTV Ultra（240×240 彩屏）和 Divoom Times Gate HW400（五块 128×128 彩屏）。本仓库尚无通用墨水屏驱动，也没有针对你的面板验证局刷、残影或功耗。
+文石 Poke6S 已有 [Agent Screen Ink](../android/README.md#agent-screen-ink) 独立 APK。它使用 Mac 的鉴权状态接口，在 Android 本地分区绘制 758×1024 静态页面。代码见 [InkBoard](../android/app/src/ink/java/cafe/tito/agentscreen/InkBoard.java) 和 [InkSnapshot](../android/app/src/ink/java/cafe/tito/agentscreen/InkSnapshot.java)。实际面板波形、局刷与清残影由系统控制。
+
+[Rand/0](../rand0/README.md) 由 Mac 将任务绘制为 200×200 的单色图，使用原厂显示屏模式。Kindle Paperwhite 2 的 [KOReader 插件与 Mac 同步工具](https://github.com/Tito-XD/kindle-paperwhite-board#接入-agent-screen) 在独立看板仓库维护，Mac 只通过 SSH 发送精简状态，由 Kindle 本地绘制。
+
+下文面向其他硬件或自行驱动的面板。当前主机端运行在 macOS，已有 GeekMagic SmallTV Ultra（240×240 彩屏）和 Divoom Times Gate HW400（五块 128×128 彩屏）。本仓库尚无通用墨水屏驱动。
 
 最小接入方式：保留 Mac 上的 Rust 状态采集，让一个独立消费者读取 `snapshot` JSON，按墨水屏尺寸绘制静态页面，再交给你自己的设备传输或驱动。这样可以复用会话判断与统计，不必先改 Swift App 或现有两块屏的服务。
 

@@ -4,7 +4,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 
 /** Only transports real broker requests; it never derives permissions from the rendered screen. */
 final class ApprovalTransport {
@@ -21,17 +20,12 @@ final class ApprovalTransport {
         boolean ok() { return status == 200 && body != null && body.optBoolean("ok", false); }
     }
 
-    static Reply exchange(String base, String token, String path, JSONObject patch, Lifecycle lifecycle) {
+    static Reply exchange(BridgeConnection server, String path, JSONObject patch, Lifecycle lifecycle) {
         HttpURLConnection connection = null;
         try {
             if (!lifecycle.current()) return new Reply(0, null);
-            connection = (HttpURLConnection) new URL(base + path).openConnection();
+            connection = server.open(path);
             lifecycle.opened(connection);
-            connection.setConnectTimeout(2000);
-            connection.setReadTimeout(2000);
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
             connection.setRequestProperty("Accept", "application/json");
             if (patch != null) {
                 byte[] bytes = patch.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);

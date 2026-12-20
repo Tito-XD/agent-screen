@@ -195,61 +195,16 @@ private enum BackendError: LocalizedError {
 private final class Backend {
     // Offline UI snapshots must never fall back to installed device previews.
     let runtime = CommandLine.arguments.contains("--snapshot-state")
-        ? BundledRuntime(home: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        ? BundledRuntime(home: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), allowOverride: false)
         : BundledRuntime()
     var script: URL { runtime.executable }
-    private var bridge: Process?
-    private var startingBridge = false
-    var servingAndroid: Bool { bridge?.isRunning == true }
+    lazy var android = AndroidBridge(runtime: runtime)
     var previewURL: URL {
         let root = script.deletingLastPathComponent()
         let animated = root.appendingPathComponent("runtime/rust-preview.gif")
         return FileManager.default.fileExists(atPath: animated.path)
             ? animated : root.appendingPathComponent("previews/current.png")
     }
-    func startAndroid(ready: @escaping (Bool) -> Void) {
-        guard !servingAndroid else { ready(true); return }
-        let process = Process()
-        let events = Pipe()
-        process.executableURL = script
-        process.arguments = ["android-bridge", "--root", runtime.root.path]
-        process.standardOutput = events
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() }
-        catch { ready(false); return }
-        bridge = process
-        startingBridge = true
-        // Confirm that our child owns the port before sending any pairing material.
-        DispatchQueue.global(qos: .utility).async {
-            let input = events.fileHandleForReading
-            var line = Data()
-            while line.count < 1024 && !line.contains(10) {
-                let bytes = input.availableData
-                if bytes.isEmpty { break }
-                line.append(bytes)
-            }
-            let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-            let listening = event?["event"] as? String == "listening"
-            DispatchQueue.main.async {
-                guard self.bridge === process, self.startingBridge else { return }
-                self.startingBridge = false
-                if !listening { self.stopAndroid() }
-                ready(listening && process.isRunning)
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            guard self.bridge === process, self.startingBridge else { return }
-            self.stopAndroid()
-            ready(false)
-        }
-    }
-
-    func stopAndroid() {
-        startingBridge = false
-        if servingAndroid { bridge?.terminate() }
-        bridge = nil
-    }
-
     func request(_ action: String, settings: DisplaySettings? = nil, payload: [String: Any]? = nil,
                  completion: @escaping (Result<[String: Any], Error>) -> Void) {
         let script = self.script
@@ -372,6 +327,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     private let dotPatternValues = ["agent_status", "thinking"]
     private let idleThemeValues = ["clock", "system", "sky", "pet"]
     private let androidTheme = NSPopUpButton(frame: .zero, pullsDown: false)
+    private lazy var wireless = AndroidWireless(bridge: backend.android, paired: backend.runtime.wirelessPaired)
     private let usbConnect = NSButton(title: "安装并连接", target: nil, action: nil)
     private let usbMessage = NSTextField(wrappingLabelWithString: "")
     private let androidOrientation = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -461,7 +417,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
             if backend.runtime.paired {
                 usbConnect.isEnabled = false
-                backend.startAndroid { [weak self] ready in
+                backend.android.start { [weak self] ready in
                     self?.usbConnect.isEnabled = true
                     self?.usbMessage.stringValue = ready ? "已配对。重新插线后，点「安装并连接」。" : "Android 连接未启动，请检查端口 18404 是否被占用。"
                 }
@@ -604,10 +560,10 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         try png.write(to: url, options: .atomic)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !backend.servingAndroid }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !backend.android.isRunning }
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
-        backend.stopAndroid()
+        backend.android.stop()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         ensureWindowSize()
@@ -983,8 +939,8 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         card.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.035).cgColor
         let heading = label("Android")
         heading.font = .systemFont(ofSize: 15, weight: .semibold)
-        let usb = NSButton(title: "USB 连接…", target: self, action: #selector(showAndroidDevices))
-        let header = horizontal([heading, NSView(), usb])
+        let connection = NSButton(title: "连接设备…", target: self, action: #selector(showAndroidDevices))
+        let header = horizontal([heading, NSView(), connection])
         androidTheme.addItems(withTitles: ["自动", "时钟", "系统", "天空", "宠物"])
         androidOrientation.addItems(withTitles: ["自动", "0°", "90°", "180°", "270°"])
         androidLayout.addItems(withTitles: ["单屏", "双屏并排", "三屏并排", "四屏并排", "四宫格"])
@@ -1297,22 +1253,46 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func makeAndroidDevice() -> NSView {
-        let title = label("Android · USB")
+        let title = label("Android")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
-        usbMessage.stringValue = "在开发者选项中打开 USB 调试，用数据线连接 Mac，解锁设备后点「允许」。"
+        let apk = NSButton(title: "显示 APK", target: self, action: #selector(showAndroidAPK))
+        apk.toolTip = "在访达中显示 Android 安装包"
+        apk.isHidden = !FileManager.default.isReadableFile(atPath: backend.runtime.apk.path)
+        let heading = horizontal([title, NSView(), apk])
+        let wifi = label("无线"), usb = label("USB")
+        for name in [wifi, usb] {
+            name.font = .systemFont(ofSize: 13, weight: .medium)
+            name.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+        wireless.didStop = { [weak self] in self?.stopUnusedBridge() }
+        let wirelessRow = horizontal([wifi, wireless.address, wireless.menu, wireless.code, wireless.message,
+                                      wireless.forget, wireless.pair, wireless.approve, wireless.cancel])
+        usbMessage.stringValue = "开启 USB 调试，插线后允许连接这台 Mac。"
         usbMessage.textColor = .secondaryLabelColor
         usbMessage.font = .systemFont(ofSize: 13)
         usbMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let instructions = vertical([title, usbMessage], spacing: 6)
-        stretch([usbMessage], in: instructions)
-        instructions.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        usbMessage.setContentHuggingPriority(.defaultLow, for: .horizontal)
         usbConnect.target = self
         usbConnect.action = #selector(connectAndroid)
         usbConnect.controlSize = .large
         usbConnect.setContentHuggingPriority(.required, for: .horizontal)
         usbConnect.setContentCompressionResistancePriority(.required, for: .horizontal)
         usbConnect.setAccessibilityLabel("安装并连接 Android 版 Agent Screen")
-        return horizontal([instructions, usbConnect], spacing: 20)
+        let usbRow = horizontal([usb, usbMessage, usbConnect])
+        let rows = [heading, wirelessRow, usbRow]
+        let section = vertical(rows, spacing: 12)
+        stretch(rows, in: section)
+        return section
+    }
+
+    @objc private func showAndroidAPK() {
+        NSWorkspace.shared.activateFileViewerSelecting([backend.runtime.apk])
+    }
+
+    private func stopUnusedBridge() {
+        if !backend.runtime.paired && usbConnect.isEnabled && !wireless.active {
+            backend.android.stop()
+        }
     }
 
     @objc private func connectAndroid() {
@@ -1337,7 +1317,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
         usbConnect.isEnabled = false
         usbMessage.textColor = .secondaryLabelColor
         usbMessage.stringValue = "请在 Android 设备上确认 USB 调试和安装。"
-        backend.startAndroid { [weak self] ready in
+        backend.android.start { [weak self] ready in
             guard let self = self else { return }
             guard ready else {
                 self.usbConnect.isEnabled = true
@@ -1362,7 +1342,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
                     catch { self.usbMessage.stringValue = "已配对，但未能保存连接记录。下次打开 App 请重新连接。" }
                     self.usbMessage.textColor = .systemGreen
                 case .failure(let error):
-                    if !runtime.paired { self.backend.stopAndroid() }
+                    self.stopUnusedBridge()
                     self.usbMessage.stringValue = error.localizedDescription
                     self.usbMessage.textColor = .systemRed
                 }
@@ -2074,6 +2054,7 @@ private final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc private func refresh() {
+        wireless.refresh()
         refreshPreview()
         refreshTimesGatePreview()
         guard !statusPending else { return }

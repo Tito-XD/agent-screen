@@ -27,7 +27,7 @@ if [[ -n "${AGENT_SCREEN_BUNDLE_BINARY:-}" ]]; then
 else
     /usr/libexec/PlistBuddy -c "Add :AgentScreenRoot string $task_backend_root" "$task_stage_app/Contents/Info.plist"
 fi
-cp AgentScreen.swift WiFiSetup.swift BundledRuntime.swift AndroidUSB.swift "$task_stage/"
+cp AgentScreen.swift WiFiSetup.swift BundledRuntime.swift AndroidBridge.swift AndroidWireless.swift AndroidUSB.swift "$task_stage/"
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library -O -module-cache-path "$task_cache" \
     -target "$(uname -m)-apple-macosx12.0" -file-prefix-map "$task_stage=/src" \
     -framework Cocoa -framework CoreWLAN -framework CoreLocation \

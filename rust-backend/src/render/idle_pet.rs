@@ -1,7 +1,10 @@
 //! Bounded playback of an officially exported, preprocessed RGBA pet atlas.
 //! This module only reads local PNG/JSON assets; it never accesses BUG Clicker.
 use anyhow::{ensure, Result};
-use image::{codecs::png::PngDecoder, DynamicImage, ImageDecoder, Limits, RgbaImage};
+use image::{
+    codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder},
+    DynamicImage, ImageDecoder, ImageEncoder, Limits, RgbaImage,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -9,6 +12,7 @@ use std::{
     collections::VecDeque,
     fs::{self, File},
     io::{Cursor, Read},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::SystemTime,
@@ -61,12 +65,57 @@ impl Manifest {
 
 struct Animation {
     frames: Vec<Arc<RgbaImage>>,
+    columns: u32,
     frame_ms: u32,
     revision: String,
     name: Option<String>,
+    local: OnceLock<Option<LocalSheet>>,
+}
+
+struct LocalSheet {
+    id: String,
+    png: Arc<Vec<u8>>,
 }
 
 impl Animation {
+    // Encode lazily outside the shared asset-cache lock. Only declared frame
+    // pixels are exported, with transparent padding and no original PNG metadata.
+    fn local(&self) -> Option<&LocalSheet> {
+        self.local
+            .get_or_init(|| {
+                let (w, h) = self.frames.first()?.dimensions();
+                let rows = (self.frames.len() as u32).div_ceil(self.columns);
+                // Manifest::dimensions validated this exact layout before decoding.
+                let mut sheet = RgbaImage::new(w * self.columns, h * rows);
+                for (index, frame) in self.frames.iter().enumerate() {
+                    let i = index as u32;
+                    image::imageops::replace(
+                        &mut sheet,
+                        frame.as_ref(),
+                        (i % self.columns * w).into(),
+                        (i / self.columns * h).into(),
+                    );
+                }
+                let mut png = Vec::new();
+                PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+                    .write_image(
+                        sheet.as_raw(),
+                        sheet.width(),
+                        sheet.height(),
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .ok()?;
+                if png.len() > MAX_ENCODED_BYTES {
+                    return None;
+                }
+                Some(LocalSheet {
+                    id: hex::encode(Sha256::digest(&png)),
+                    png: Arc::new(png),
+                })
+            })
+            .as_ref()
+    }
+
     fn frame(&self, elapsed: f64) -> Arc<RgbaImage> {
         let count = self.frames.len();
         let elapsed = if elapsed.is_finite() && elapsed > 0. {
@@ -90,7 +139,7 @@ struct Stamp {
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
-    let metadata = fs::metadata(path).ok()?;
+    let metadata = fs::symlink_metadata(path).ok()?;
     metadata.is_file().then_some(Stamp {
         bytes: metadata.len(),
         modified: metadata.modified().ok()?,
@@ -130,7 +179,12 @@ impl Cache {
                 return Some(asset);
             }
         }
-        self.get_directory(&root.join("pets/standby"))
+        let pets = root.join("pets");
+        let standby = pets.join("standby");
+        if pets.is_symlink() || standby.is_symlink() {
+            return None;
+        }
+        self.get_directory(&standby)
     }
 
     fn get_directory(&mut self, directory: &Path) -> Option<Arc<Animation>> {
@@ -162,7 +216,10 @@ impl Cache {
 
 fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    File::open(path)
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
         .ok()?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
@@ -209,9 +266,11 @@ fn load(directory: &Path, fingerprint: &Fingerprint) -> Option<Animation> {
     digest.update(&atlas_bytes);
     Some(Animation {
         frames,
+        columns: manifest.columns,
         frame_ms: manifest.frame_ms,
         revision: hex::encode(digest.finalize()),
         name: manifest.name,
+        local: OnceLock::new(),
     })
 }
 
@@ -344,6 +403,32 @@ pub fn revision(root: &Path) -> Option<String> {
 /// skipped frames. Pass zero when animation is disabled. No files are modified.
 pub fn frame(root: &Path, elapsed: f64) -> Option<Arc<RgbaImage>> {
     animation(root).map(|asset| asset.frame(elapsed))
+}
+
+/// Android's playback descriptor deliberately excludes names, paths and source files.
+pub fn local_spec(root: &Path) -> Option<Value> {
+    let asset = animation(root)?;
+    let (w, h) = asset.frames.first()?.dimensions();
+    Some(json!({
+        "id": asset.local()?.id,
+        "frame_width": w, "frame_height": h, "columns": asset.columns,
+        "frames": asset.frames.len(), "frame_ms": asset.frame_ms
+    }))
+}
+
+/// Recheck the current selection for every request. A client-supplied hash is
+/// never used as a path or as a key into previously selected pets.
+pub fn local_sheet(root: &Path, id: &str) -> Option<Arc<Vec<u8>>> {
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let asset = animation(root)?;
+    let sheet = asset.local()?;
+    (sheet.id == id).then(|| sheet.png.clone())
 }
 
 #[cfg(test)]
@@ -561,6 +646,83 @@ mod tests {
         }
         assert!(asset.frame(f64::MAX).width() == 2);
         assert!(Arc::ptr_eq(&asset.frame(0.1), &asset.frame(0.199)));
+    }
+
+    #[test]
+    fn local_sheet_preserves_declared_frames_only_and_hashes_the_transferred_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fixture(root);
+        let spec = local_spec(root).unwrap();
+        let id = spec["id"].as_str().unwrap();
+        let mut expected = manifest();
+        expected["id"] = json!(id);
+        assert_eq!(spec, expected);
+        let bytes = local_sheet(root, id).unwrap();
+        assert_eq!(id, hex::encode(Sha256::digest(&*bytes)));
+        let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        assert_eq!(image.dimensions(), (4, 4));
+        let asset = animation(root).unwrap();
+        assert!(std::ptr::eq(asset.local().unwrap(), asset.local().unwrap()));
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let index = x / 2 + y / 2 * 2;
+            if index < 3 {
+                assert_eq!(pixel, asset.frames[index as usize].get_pixel(x % 2, y % 2));
+            } else {
+                assert_eq!(pixel.0, [0, 0, 0, 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_current_sheet_is_addressable_after_selection_or_asset_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert!(local_spec(root).is_none());
+        fixture(root);
+        let initial = local_spec(root).unwrap();
+        collection_fixture(root, "other", "Private name", 10);
+        select(root, "other").unwrap();
+        let selected = local_spec(root).unwrap();
+        let id = selected["id"].as_str().unwrap();
+        assert_eq!(selected.as_object().unwrap().len(), 6);
+        assert!(!selected.to_string().contains("Private name"));
+        assert!(local_sheet(root, initial["id"].as_str().unwrap()).is_none());
+        assert!(local_sheet(root, id).is_some());
+        for bad in [
+            "other",
+            "../standby",
+            &id.to_ascii_uppercase(),
+            &"a".repeat(64),
+        ] {
+            assert!(local_sheet(root, bad).is_none());
+        }
+        let dir = root.join("pets/collection/other");
+        fs::write(dir.join("atlas.png"), b"broken").unwrap();
+        assert_eq!(local_spec(root).unwrap(), initial);
+        assert!(local_sheet(root, id).is_none());
+    }
+
+    #[test]
+    fn local_sheet_rejects_standby_links() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fixture(outside.path());
+        let dir = tmp.path().join("pets/standby");
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        symlink(outside.path().join("pets/standby"), &dir).unwrap();
+        assert!(local_spec(tmp.path()).is_none());
+        fs::remove_file(&dir).unwrap();
+        fixture(tmp.path());
+        let spec = local_spec(tmp.path()).unwrap();
+        fs::remove_file(dir.join("atlas.png")).unwrap();
+        symlink(
+            outside.path().join("pets/standby/atlas.png"),
+            dir.join("atlas.png"),
+        )
+        .unwrap();
+        assert!(local_sheet(tmp.path(), spec["id"].as_str().unwrap()).is_none());
     }
 
     #[test]

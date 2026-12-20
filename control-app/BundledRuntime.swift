@@ -8,6 +8,9 @@ struct BundledRuntime {
     var executable: URL { root.appendingPathComponent("agent-screen") }
     var token: URL { root.appendingPathComponent("runtime/android/bridge-token") }
     private var pairingRecord: URL { root.appendingPathComponent("runtime/android/usb-paired") }
+    var wirelessPaired: Bool {
+        FileManager.default.isReadableFile(atPath: root.appendingPathComponent("runtime/android/wireless-token").path)
+    }
     var paired: Bool {
         FileManager.default.isReadableFile(atPath: token.path)
             && FileManager.default.fileExists(atPath: pairingRecord.path)
@@ -20,9 +23,10 @@ struct BundledRuntime {
         return base.appendingPathComponent("android/dist/agent-screen.apk")
     }
 
-    init(bundle: Bundle = .main, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(bundle: Bundle = .main, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         allowOverride: Bool = true) {
         self.bundle = bundle
-        if let override = bundle.object(forInfoDictionaryKey: "AgentScreenRoot") as? String {
+        if allowOverride, let override = bundle.object(forInfoDictionaryKey: "AgentScreenRoot") as? String {
             root = URL(fileURLWithPath: override, isDirectory: true)
             packaged = false
         } else {

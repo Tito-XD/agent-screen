@@ -1000,7 +1000,25 @@ fn reveal_lines(
     size: u16,
     line_height: f64,
     cursor_color: Color,
-) {
+    local_section: Option<usize>,
+) -> Option<(Value, u64)> {
+    if let Some(section) = local_section {
+        // The handheld progressively unmasks the final raster. Its PNG and
+        // ETag stay unchanged while the cursor moves.
+        for (i, line) in lines.iter().enumerate() {
+            c.text(line, 12., top + i as f64 * line_height, size, WHITE, false);
+        }
+        return reveal::android_text(
+            c,
+            lines,
+            page,
+            section,
+            top,
+            size,
+            line_height,
+            cursor_color,
+        );
+    }
     let reveal = &page["_text_reveal"];
     let total: usize = lines.iter().map(|line| graphemes(line).len()).sum();
     let visible = reveal["visible"]
@@ -1036,6 +1054,7 @@ fn reveal_lines(
             cursor_color,
         );
     }
+    None
 }
 
 /// The pinned session stays pinned; only its own explanation pages advance.
@@ -1227,6 +1246,19 @@ fn dot_animation(
     dot_sprite(a, foreground, pattern, state, phase)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DotTarget {
+    Sprite,
+    Native,
+    AndroidOverlay,
+}
+
+#[derive(Default)]
+struct ClassicOverlays {
+    dots: Option<Value>,
+    text: Option<(Value, u64)>,
+}
+
 fn classic<'a>(
     a: &'a Assets,
     page: &Value,
@@ -1236,9 +1268,11 @@ fn classic<'a>(
     now: f64,
     header_width: f64,
     pixel_size: u32,
-    native: bool,
-) -> Canvas<'a> {
+    target: DotTarget,
+    local_text: bool,
+) -> (Canvas<'a>, ClassicOverlays) {
     let mut c = Canvas::scaled(240, pixel_size, a);
+    let mut overlays = ClassicOverlays::default();
     let source = string(&page["source"]);
     let state = page["state"].as_str().unwrap_or("unknown");
     let fg = foreground(source, settings);
@@ -1266,7 +1300,16 @@ fn classic<'a>(
     let detail_index = page["detail_page"].as_u64().unwrap_or(0) as usize;
     if detail_index > 0 && !details.is_empty() {
         let index = (detail_index - 1) % details.len();
-        reveal_lines(&mut c, &details[index], page, 54., 22, 29., fg);
+        overlays.text = reveal_lines(
+            &mut c,
+            &details[index],
+            page,
+            54.,
+            22,
+            29.,
+            fg,
+            local_text.then_some(index),
+        );
         if let Some(progress) = progress_label(page) {
             c.fit(&progress, 12., 190., 16, fg, false, 212.);
         }
@@ -1290,7 +1333,7 @@ fn classic<'a>(
         if enabled(settings, "show_title") {
             c.elide(title(page), 12., 218., 14, MUTED, false, 212.);
         }
-        return c;
+        return (c, overlays);
     }
     let progress = progress_label(page);
     let phrase =
@@ -1329,41 +1372,54 @@ fn classic<'a>(
         top += b.height() as f64 + 4.;
     }
     if state == "working" {
-        let tile = if !native {
-            dot_animation(a, fg, settings, state, phase)
+        let pattern = crate::common::dot_pattern(string(&settings["dot_pattern"]));
+        let x = (152. * c.scale).round() as u32;
+        let y = (104. * c.scale).round() as u32;
+        let size = (64. * c.scale).round().max(1.) as u32;
+        if target == DotTarget::AndroidOverlay && enabled(settings, "animation") {
+            // The opaque sprite normally covers the edge of the word area.
+            // Keep the exact same background and pixel rounding on the base PNG.
+            imageproc::drawing::draw_filled_rect_mut(
+                &mut c.image,
+                imageproc::rect::Rect::at(x as i32, y as i32).of_size(size, size),
+                Rgb(BG),
+            );
+            overlays.dots =
+                Some(json!({"pattern":pattern,"fg":fg,"bg":BG,"x":x,"y":y,"size":size}));
         } else {
-            let pattern = crate::common::dot_pattern(string(&settings["dot_pattern"]));
-            let phase = if enabled(settings, "animation") {
-                phase
+            let tile = if target == DotTarget::Sprite {
+                dot_animation(a, fg, settings, state, phase)
             } else {
-                dots::representative_phase(pattern)
+                let phase = if enabled(settings, "animation") {
+                    phase
+                } else {
+                    dots::representative_phase(pattern)
+                };
+                dots::pattern_native(a, fg, pattern, dots::scene(pattern, state), phase, size)
             };
-            dots::pattern_native(
-                a,
-                fg,
-                pattern,
-                dots::scene(pattern, state),
-                phase,
-                (64. * c.scale).round().max(1.) as u32,
-            )
-        };
-        image::imageops::overlay(
-            &mut c.image,
-            &tile,
-            (152. * c.scale).round() as i64,
-            (104. * c.scale).round() as i64,
-        );
+            image::imageops::overlay(&mut c.image, &tile, x.into(), y.into());
+        }
     }
     if let Some(progress) = progress {
         c.fit(&progress, 12., 165., 15, fg, false, 132.);
     }
     if enabled(settings, "show_title") {
         let parts = title_lines(a, title(page), 24, 212., true);
-        let lines = &parts[title_page % parts.len()];
+        let index = title_page % parts.len();
+        let lines = &parts[index];
         let top = if lines.len() > 1 { 184. } else { 210. };
-        reveal_lines(&mut c, lines, page, top, 24, 26., fg);
+        overlays.text = reveal_lines(
+            &mut c,
+            lines,
+            page,
+            top,
+            24,
+            26.,
+            fg,
+            local_text.then_some(index),
+        );
     }
-    c
+    (c, overlays)
 }
 
 /// The native small display holds each session for thirty seconds. Title pages
@@ -1375,7 +1431,7 @@ pub fn render_small(
     elapsed: f64,
     phase: f64,
 ) -> Result<Panel> {
-    render_small_at(root, view, settings, elapsed, phase, 240, false)
+    render_small_at(root, view, settings, elapsed, phase, 240, DotTarget::Sprite)
 }
 
 /// Render at the destination resolution. Layout stays in a 240-unit coordinate
@@ -1389,11 +1445,36 @@ pub fn render_small_native(
     phase: f64,
     pixel_size: u32,
 ) -> Result<Panel> {
-    anyhow::ensure!(
-        (60..=1440).contains(&pixel_size),
-        "Native panel size must be 60–1440 pixels"
-    );
-    render_small_at(root, view, settings, elapsed, phase, pixel_size, true)
+    render_small_at(
+        root,
+        view,
+        settings,
+        elapsed,
+        phase,
+        pixel_size,
+        DotTarget::Native,
+    )
+}
+
+/// Only for Android clients that explicitly negotiated slot-local animations.
+/// Such clients already animate task changes, so the base has no baked-in wipe.
+pub(crate) fn render_small_local_dots(
+    root: &Path,
+    view: &Value,
+    settings: &Value,
+    elapsed: f64,
+    phase: f64,
+    pixel_size: u32,
+) -> Result<Panel> {
+    render_small_at(
+        root,
+        view,
+        settings,
+        elapsed,
+        phase,
+        pixel_size,
+        DotTarget::AndroidOverlay,
+    )
 }
 
 fn render_small_at(
@@ -1403,8 +1484,12 @@ fn render_small_at(
     elapsed: f64,
     phase: f64,
     pixel_size: u32,
-    native: bool,
+    target: DotTarget,
 ) -> Result<Panel> {
+    anyhow::ensure!(
+        (60..=1440).contains(&pixel_size),
+        "Native panel size must be 60–1440 pixels"
+    );
     let a = assets(root)?;
     let elapsed = elapsed.max(0.);
     let phase = if enabled(settings, "animation") {
@@ -1435,7 +1520,10 @@ fn render_small_at(
             .map(|n| n as usize)
             .unwrap_or((elapsed / title_cycle) as usize);
         let header_width = if pages.len() > 1 && !held { 128. } else { 182. };
-        let mut c = classic(
+        let local_text = target == DotTarget::AndroidOverlay
+            && view["_local_animations"] == true
+            && enabled(settings, "animation");
+        let (mut c, overlays) = classic(
             &a,
             page,
             settings,
@@ -1444,19 +1532,25 @@ fn render_small_at(
             num(&view["now"]),
             header_width,
             pixel_size,
-            native,
+            target,
+            local_text,
         );
         // Four 80ms feathered frames preserve the native carousel's original
         // 320ms reveal. Indicator dots remain anchored to the outgoing page.
         let in_hold = elapsed.rem_euclid(period);
-        if view["_device_transitions"] != true && pages.len() > 1 && !held && in_hold >= hold {
+        if target != DotTarget::AndroidOverlay
+            && view["_device_transitions"] != true
+            && pages.len() > 1
+            && !held
+            && in_hold >= hold
+        {
             let next = (index + 1) % pages.len();
             let next_page = pages[next];
             let next_title = next_page["title_page"]
                 .as_u64()
                 .map(|n| n as usize)
                 .unwrap_or(((elapsed + transition) / title_cycle) as usize);
-            let target = classic(
+            let (target, _) = classic(
                 &a,
                 next_page,
                 settings,
@@ -1465,7 +1559,8 @@ fn render_small_at(
                 num(&view["now"]),
                 header_width,
                 pixel_size,
-                native,
+                target,
+                false,
             );
             let step = ((in_hold - hold) / (transition / steps))
                 .floor()
@@ -1491,7 +1586,7 @@ fn render_small_at(
                 );
             }
         }
-        return Ok(panel(
+        let mut result = panel(
             format!(
                 "agent:{}/{}",
                 canonical(string(&page["source"])),
@@ -1505,7 +1600,19 @@ fn render_small_at(
                 "request_nudge_key":page["_request_nudge"]["key"],
                 "request_nudge_active":page["_request_nudge"]["active"] == true && page["detail_page"].as_u64().unwrap_or(0) == 0 && matches!(string(&page["state"]),"approval"|"question"),
                 "transition_key":json!([mode(view),"classic",page["source"],page["session_id"],page["state"],title(page),if page["detail_page"].as_u64().unwrap_or(0)>0 {0} else {title_page % title_lines(&a,title(page),24,212.,true).len()},detail_key(page),page["detail_page"].as_u64().unwrap_or(0)]).to_string()}),
-        ));
+        );
+        if let Some(overlay) = overlays.dots {
+            result.meta["dots"] = overlay;
+        }
+        if local_text {
+            result.meta["text_complete"] = json!(true);
+            result.meta["text_key"] = Value::Null;
+            if let Some((text, duration)) = overlays.text {
+                result.meta["text"] = text;
+                result.meta["reveal_ms"] = json!(duration);
+            }
+        }
+        return Ok(result);
     }
     let theme = if matches!(mode(view), "quiet" | "away" | "recap" | "offline") {
         mode(view)
@@ -1521,6 +1628,19 @@ fn render_small_at(
     } else {
         view
     };
+    let local = target == DotTarget::AndroidOverlay
+        && view["_local_animations"] == true
+        && enabled(settings, "animation");
+    if local && mode(view) == "idle" && theme == "pet" {
+        if let Some(spec) = idle_pet::local_spec(root) {
+            return Ok(panel(
+                "scene:pet".to_string(),
+                scenes::pet_foreground(&a, scene_view, pixel_size),
+                json!({"theme":theme,"mode":"idle","pet_available":true,"pet":spec,
+                    "transition_key":json!(["idle",theme]).to_string()}),
+            ));
+        }
+    }
     // An optional local pet is an idle scene only. Missing or invalid artwork
     // falls back to the existing sky, without affecting task presentation.
     let pet = if mode(view) == "idle" && theme == "pet" {
@@ -1535,6 +1655,15 @@ fn render_small_at(
     } else {
         None
     };
+    if local && pet.is_none() && matches!(theme, "sky" | "pet") {
+        let (base, sky) = scenes::sky_local(&a, scene_view, pixel_size);
+        return Ok(panel(
+            format!("scene:{theme}"),
+            base,
+            json!({"theme":theme,"mode":mode(view),"pet_available":false,"sky":sky,
+                "transition_key":json!([mode(view),theme]).to_string()}),
+        ));
+    }
     let c = if let Some(frame) = &pet {
         scenes::pet(&a, scene_view, frame, pixel_size)
     } else {

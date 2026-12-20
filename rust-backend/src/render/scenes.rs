@@ -320,12 +320,21 @@ fn moon(fraction: f64, tilt: f64, night: bool, scale: f64) -> RgbaImage {
     }
     resize(&disc, diameter, diameter, FilterType::Lanczos3)
 }
-fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
+fn sky_bodies(
+    c: &mut Canvas<'_>,
+    astro: &Value,
+    night: bool,
+    visibility: f64,
+    mut star_cutouts: Option<&mut Vec<[i32; 2]>>,
+) {
     if visibility < 0.02 {
         return;
     }
     if astro.as_object().is_none_or(|a| a.is_empty()) {
         if night {
+            if let Some(mask) = star_cutouts {
+                mask.push([185, 45]);
+            }
             c.ellipse(174., 34., 196., 56., rgb("#E0E4D5"));
             c.ellipse(181., 30., 200., 49., rgb("#172036"));
         } else {
@@ -334,6 +343,9 @@ fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
         return;
     }
     if let Some((x, y)) = sky_position(&astro["sun"]) {
+        if let Some(mask) = &mut star_cutouts {
+            mask.push([x as i32, y as i32]);
+        }
         let diameter = (26. * c.scale).round().max(1.) as u32;
         let mut disc = RgbaImage::new(diameter, diameter);
         imageproc::drawing::draw_filled_ellipse_mut(
@@ -356,6 +368,9 @@ fn sky_bodies(c: &mut Canvas<'_>, astro: &Value, night: bool, visibility: f64) {
     let fraction = num(&m["illuminated_fraction"]);
     if fraction > 0.005 {
         if let Some((x, y)) = sky_position(m) {
+            if let Some(mask) = star_cutouts {
+                mask.push([x as i32, y as i32]);
+            }
             let mut disc = moon(
                 (fraction * 1000.).round() / 1000.,
                 (num(&m["bright_limb_tilt_deg"]) / 3.).round() * 3.,
@@ -410,6 +425,21 @@ fn precipitation(c: &mut Canvas<'_>, kind: &str, seconds: f64, wind: f64) {
     }
 }
 fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> {
+    sky_layers(a, v, Some(phase), pixel_size).0
+}
+
+/// A negotiated Android slot gets a stable base and only the parameters needed
+/// for moving weather. No location, timestamps or raw weather fields cross over.
+pub(super) fn sky_local<'a>(a: &'a Assets, v: &Value, pixel_size: u32) -> (Canvas<'a>, Value) {
+    sky_layers(a, v, None, pixel_size)
+}
+
+fn sky_layers<'a>(
+    a: &'a Assets,
+    v: &Value,
+    phase: Option<f64>,
+    pixel_size: u32,
+) -> (Canvas<'a>, Value) {
     let weather = &v["weather"];
     let astro = &weather["astronomy"];
     let altitude = astro["sun"]["geometric_altitude_deg"].as_f64();
@@ -418,7 +448,7 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
     let dusk = altitude
         .map(|n| (-6.0..6.0).contains(&n))
         .unwrap_or((6..8).contains(&hour) || (17..20).contains(&hour));
-    let seconds = seconds(v, phase);
+    let seconds = phase.map_or(0., |p| seconds(v, p));
     let current = if weather["enabled"].as_bool() == Some(true)
         && weather["usable"].as_bool() == Some(true)
     {
@@ -475,7 +505,8 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
     let stars = altitude
         .map(|n| ((-n - 5.) / 9.).clamp(0., 1.))
         .unwrap_or(1.);
-    if night && clear * stars > 0.08 {
+    let show_stars = night && clear * stars > 0.08;
+    if phase.is_some() && show_stars {
         for (i, (x, y)) in STARS.iter().enumerate() {
             if weather["enabled"].as_bool() == Some(true) && *y < 35 {
                 continue;
@@ -520,6 +551,7 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
             }
         }
     }
+    let mut cutouts = Vec::new();
     sky_bodies(
         &mut c,
         astro,
@@ -529,6 +561,7 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
         } else {
             1.
         },
+        (phase.is_none() && show_stars).then_some(&mut cutouts),
     );
     let mut clouds = if night { 0 } else { 3 };
     if has_current {
@@ -552,6 +585,35 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
         .to_radians()
         .sin();
     let velocity = (0.25 + wind / 50.) * if wx >= 0. { 1. } else { -1. } * wx.abs().max(0.35);
+    let rain_dx = wx * (wind / 10.).min(4.);
+    let spec = if phase.is_none() {
+        json!({
+            "kind":kind,
+            "palette":if night { "night" } else if dusk { "dusk" } else { "day" },
+            "clouds":clouds, "velocity":velocity, "rain_dx":rain_dx,
+            "stars":if show_stars { clear * stars } else { 0. },
+            "meteor":show_stars && clear > 0.5,
+            "header":weather["enabled"] == true,
+            "cutouts":cutouts,
+        })
+    } else {
+        sky_clouds(&mut c, seconds, velocity, clouds, dusk, night);
+        precipitation(&mut c, kind, seconds, rain_dx);
+        Value::Null
+    };
+    landscape(&mut c);
+    sky_clock_weather(&mut c, v);
+    (c, spec)
+}
+
+fn sky_clouds(
+    c: &mut Canvas<'_>,
+    seconds: f64,
+    velocity: f64,
+    clouds: usize,
+    dusk: bool,
+    night: bool,
+) {
     for (i, (width, y, speed, offset)) in [
         (75, 76, 1.1, 33.),
         (54, 111, 0.65, 171.),
@@ -577,10 +639,6 @@ fn sky<'a>(a: &'a Assets, v: &Value, phase: f64, pixel_size: u32) -> Canvas<'a> 
             (*y as f64 * c.scale).round() as i32,
         );
     }
-    precipitation(&mut c, kind, seconds, wx * (wind / 10.).min(4.));
-    landscape(&mut c);
-    sky_clock_weather(&mut c, v);
-    c
 }
 
 fn sky_clock_weather(c: &mut Canvas<'_>, v: &Value) {
@@ -632,6 +690,77 @@ fn sky_clock_weather(c: &mut Canvas<'_>, v: &Value) {
     );
 }
 
+#[cfg(test)]
+mod sky_tests {
+    use super::*;
+
+    fn fixture() -> Value {
+        json!({"now":1800000000., "timezone":"UTC", "weather":{
+            "enabled":true, "usable":true, "city":{"name":"Private City"},
+            "current":{"weather_code":0, "cloud_cover":0, "temperature_c":14,
+                "wind_speed_kmh":87, "wind_direction_deg":270},
+            "astronomy":{"sun":{"geometric_altitude_deg":42},
+                "moon":{"altitude_deg":45, "azimuth_deg":90, "above_horizon":true,
+                        "illuminated_fraction":0.32}}
+        }})
+    }
+
+    #[test]
+    fn sky_local_keeps_the_base_static_and_describes_even_clear_skies() {
+        let a = assets(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
+        let mut v = fixture();
+        for size in [180, 240, 360, 720] {
+            let (base, spec) = sky_local(&a, &v, size);
+            assert_eq!(spec["clouds"], 0);
+            assert_eq!(spec["stars"], 0.);
+            assert_eq!(spec["meteor"], false);
+            assert_eq!(spec["palette"], "day");
+            assert_eq!(base.image, sky(&a, &v, 0.1, size).image);
+        }
+        v["weather"]["astronomy"]["sun"]["geometric_altitude_deg"] = json!(-18.);
+        let (night, spec) = sky_local(&a, &v, 360);
+        assert_eq!(spec["palette"], "night");
+        assert_eq!(spec["cutouts"], json!([[34, 112]]));
+        assert_eq!(spec["stars"], 1.);
+        assert_eq!(spec["meteor"], true);
+        assert_ne!(night.image, sky(&a, &v, 0., 360).image);
+        v["now"] = json!(1800000043.);
+        let (later, next) = sky_local(&a, &v, 360);
+        assert_eq!(night.image, later.image);
+        assert_eq!(spec, next);
+    }
+
+    #[test]
+    fn sky_local_weather_is_bounded_and_omits_location_and_time() {
+        let a = assets(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
+        let mut v = fixture();
+        v["weather"]["astronomy"]["sun"]["geometric_altitude_deg"] = json!(3.);
+        v["weather"]["current"]["cloud_cover"] = json!(100);
+        for (code, kind) in [
+            (3, "cloud"),
+            (45, "fog"),
+            (63, "rain"),
+            (71, "snow"),
+            (99, "storm"),
+        ] {
+            v["weather"]["current"]["weather_code"] = json!(code);
+            let (base, spec) = sky_local(&a, &v, 240);
+            assert_eq!(spec["kind"], kind);
+            assert_eq!(spec["clouds"], 5);
+            assert_eq!(spec["velocity"], -1.85);
+            assert_eq!(spec["rain_dx"], -4.);
+            assert_eq!(spec["palette"], "dusk");
+            assert_eq!(spec.as_object().unwrap().len(), 9);
+            let json = spec.to_string();
+            assert!(json.len() < 280 && !json.contains("Private") && !json.contains("1800000"));
+            assert_ne!(base.image, sky(&a, &v, 0.2, 240).image);
+            let mut later = v.clone();
+            later["now"] = json!(1800000024.);
+            assert_eq!(base.image, sky_local(&a, &later, 240).0.image);
+        }
+    }
+}
+
 pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage, pixel_size: u32) -> Canvas<'a> {
     let mut c = Canvas::scaled(240, pixel_size, a);
     let (w, h) = frame.dimensions();
@@ -653,6 +782,17 @@ pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage, pixel_size: u
         (240 - sprite.width()) as i32 / 2,
         (240 - sprite.height()) as i32 / 2,
     );
+    pet_labels(&mut c, v);
+    c
+}
+
+pub(super) fn pet_foreground<'a>(a: &'a Assets, v: &Value, pixel_size: u32) -> Canvas<'a> {
+    let mut c = Canvas::scaled(240, pixel_size, a);
+    pet_labels(&mut c, v);
+    c
+}
+
+fn pet_labels(c: &mut Canvas<'_>, v: &Value) {
     // The character owns the canvas. Keep information in its natural empty
     // corners instead of reserving a header/footer that shrinks the artwork.
     c.text(
@@ -693,7 +833,6 @@ pub(super) fn pet<'a>(a: &'a Assets, v: &Value, frame: &RgbaImage, pixel_size: u
         false,
         8.,
     );
-    c
 }
 
 fn card<'a>(a: &'a Assets, v: &Value, pixel_size: u32) -> Canvas<'a> {

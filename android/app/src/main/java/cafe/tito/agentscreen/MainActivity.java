@@ -49,7 +49,6 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.util.Calendar;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,13 +61,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 import org.json.JSONArray;
 
-/** A display-only client. All collection, statistics and theme rendering stay on the Mac. */
+/** Local animation layer over authenticated Mac-rendered task and standby tiles. */
 public final class MainActivity extends Activity {
     private static final String DEFAULT_ENDPOINT = "http://127.0.0.1:18404";
     private static final String[] THEMES = {"auto", "clock", "system", "sky", "pet"};
     private static final String[] THEME_LABELS = {"自动", "时钟", "系统", "天空", "宠物", "显示设置", "连接设置"};
     private static final int MAX_FRAME_BYTES = 12 * 1024 * 1024;
-    private static final int TIMEOUT_MS = 2000;
     private static final int RETRY_MS = 1500;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -117,8 +115,10 @@ public final class MainActivity extends Activity {
     private TextView stateText;
     private Button settingsButton;
     private AlertDialog dialog;
-    private String endpoint;
-    private String token;
+    private BridgeConnection server;
+    private WirelessSetup wireless;
+    private MacDiscovery rediscovery;
+    private long nextDiscovery;
     private String etag;
     private int theme;
     private int targetFps;
@@ -138,11 +138,17 @@ public final class MainActivity extends Activity {
     private boolean destroyed;
     private volatile int epoch;
     private volatile HttpURLConnection activeConnection;
+    // Owned by the single network executor. Never persist a pet image to disk.
+    private BridgeConnection assetHost;
+    private PetLayers petCache;
+    private long retryAnimationsAt;
+    private volatile long petDownloads;
     private float touchX;
     private float touchY;
     private int hatDirection;
     private boolean backExitArmed;
     private long receivedFrames;
+    private long networkPolls;
     private long drawnFrames;
     private long drawnSequence;
     private int frameWidth;
@@ -163,8 +169,9 @@ public final class MainActivity extends Activity {
         // Device firmware may ignore Activity orientation requests. Rotate our entire UI instead.
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_NOSENSOR);
         preferences = getSharedPreferences("connection", MODE_PRIVATE);
-        endpoint = preferences.getString("endpoint", DEFAULT_ENDPOINT);
-        token = preferences.getString("token", "");
+        server = new BridgeConnection(preferences.getString("endpoint", DEFAULT_ENDPOINT),
+                preferences.getString("token", ""), preferences.getString("pin", ""),
+                preferences.getString("service", ""));
         theme = 0;
         targetFps = 30;
         try { sharedSettings = new JSONObject(preferences.getString("settings_cache", "{}")); }
@@ -258,7 +265,7 @@ public final class MainActivity extends Activity {
                 data = output.toByteArray();
             }
             JSONObject pairing = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
-            saveConnection(validateEndpoint(pairing.getString("endpoint")), validateToken(pairing.getString("token")));
+            saveConnection(new BridgeConnection(validateEndpoint(pairing.getString("endpoint")), validateToken(pairing.getString("token"))));
             dismissDialogs();
         } catch (Exception ignored) {
             showState("连接设置无效");
@@ -279,9 +286,11 @@ public final class MainActivity extends Activity {
         immersive();
         main.post(brightnessTick);
         main.post(diagnosticsTick);
-        if (token.isEmpty()) {
-            showState("等待 Mac 连接");
-            main.post(this::showUSBSetup);
+        if (wireless != null) {
+            wireless.resume();
+        } else if (server.token.isEmpty()) {
+            showState("等待连接");
+            main.post(() -> { if (server.token.isEmpty()) showConnectionSettings(); });
         } else {
             restartPolling();
         }
@@ -289,9 +298,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (wireless != null) wireless.pause();
         frameConnected = false;
         sourceFresh = false;
         if (orientationListener != null) orientationListener.disable();
+        image.setLive(false);
         image.finishTransitions();
         if (approvalCard != null) cancelApprovalRestore(approvalCard);
         hatDirection = 0;
@@ -352,6 +363,7 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelPending() {
+        stopRediscovery();
         epoch++;
         settingsWritePending = false;
         approvalWritePending = false;
@@ -372,29 +384,29 @@ public final class MainActivity extends Activity {
     private void restartPolling() {
         cancelPending();
         lastSettingsFetch = 0;
-        if (!resumed || destroyed || token.isEmpty() || settingsWritePending || approvalWritePending) return;
+        if (!resumed || destroyed || server.token.isEmpty() || settingsWritePending || approvalWritePending) return;
         showState("连接中…");
         main.post(poll);
     }
 
     private void requestFrame() {
-        if (!resumed || destroyed || token.isEmpty() || settingsWritePending || approvalWritePending) return;
+        if (!resumed || destroyed || server.token.isEmpty() || settingsWritePending || approvalWritePending) return;
         updateFrameSize();
         final long requestStarted = SystemClock.elapsedRealtime();
         final int generation = epoch;
         final int requestSize = frameSize;
         final int requestedRevision = renderRevision;
-        final String requestEndpoint = endpoint;
-        final String requestToken = token;
+        final BridgeConnection target = server;
         final String requestEtag = etag;
+        final boolean localDots = image.supportsLocalDots();
         final boolean shouldFetchSettings = lastSettingsFetch == 0 || SystemClock.elapsedRealtime() - lastSettingsFetch >= 2000;
         if (shouldFetchSettings) lastSettingsFetch = SystemClock.elapsedRealtime();
         try {
             network.execute(() -> {
-                SettingsResult settings = shouldFetchSettings ? exchangeSettings(requestEndpoint, requestToken, null, generation) : null;
+                SettingsResult settings = shouldFetchSettings ? exchangeSettings(target, null, generation) : null;
                 ApprovalTransport.Reply approvalReply = shouldFetchSettings
-                    ? ApprovalTransport.exchange(requestEndpoint, requestToken, "/v1/approvals", null, approvalLifecycle(generation, null)) : null;
-                FrameResult result = fetchFrame(requestEndpoint, requestToken, requestEtag, requestSize, generation);
+                    ? ApprovalTransport.exchange(target, "/v1/approvals", null, approvalLifecycle(generation, null)) : null;
+                FrameResult result = fetchFrame(target, requestEtag, requestSize, generation, localDots);
                 main.post(() -> {
                     if (destroyed || !resumed || generation != epoch) {
                         if (result.bitmap != null) result.bitmap.recycle();
@@ -414,7 +426,10 @@ public final class MainActivity extends Activity {
                         }
                     }
                     if (approvalReply != null) applyApprovals(approvalReply);
+                    networkPolls++;
+                    image.setLive(result.ok && result.sourceFresh);
                     if (result.ok) {
+                        stopRediscovery();
                         frameConnected = true;
                         sourceFresh = result.sourceFresh;
                         lastFrameBytes = result.bytes;
@@ -425,12 +440,12 @@ public final class MainActivity extends Activity {
                             receivedFrames++;
                             frameWidth = result.bitmap.getWidth();
                             frameHeight = result.bitmap.getHeight();
-                            image.submitFrame(result.bitmap, result.slots, sharedSettings.optBoolean("animation", true));
+                            image.submitFrame(result.bitmap, result.slots, result.pet, sharedSettings.optBoolean("animation", true));
                             hasFrame = true;
                             applyContentRotation();
                             unchangedFrames = 0;
                         } else {
-                            image.submitFrame(null, result.slots, sharedSettings.optBoolean("animation", true));
+                            image.submitFrame(null, result.slots, result.pet, sharedSettings.optBoolean("animation", true));
                             unchangedFrames = Math.min(unchangedFrames + 1, 1000);
                         }
                         etag = requestedRevision == renderRevision ? result.etag : null;
@@ -441,11 +456,13 @@ public final class MainActivity extends Activity {
                     } else {
                         frameConnected = false;
                         sourceFresh = false;
-                        showState(result.authError ? "配对码无效" : "连接已断开");
+                        showState(result.authError ? "请重新配对" : "连接已断开");
+                        if (!result.authError) rediscoverMac();
                     }
                     if (!settingsWritePending && !approvalWritePending) {
                         long interval = Math.max(1, 1000 / targetFps);
-                        if (!sharedSettings.optBoolean("animation", true) || unchangedFrames >= targetFps) interval = 250;
+                        if (!image.needsStream() || !sharedSettings.optBoolean("animation", true) || unchangedFrames >= targetFps)
+                            interval = 250;
                         long delay = result.ok ? Math.max(0, interval - (SystemClock.elapsedRealtime() - requestStarted)) : RETRY_MS;
                         if (result.ok) delay = Math.min(delay, Math.max(0, 2000 - (SystemClock.elapsedRealtime() - lastSettingsFetch)));
                         main.postDelayed(poll, delay);
@@ -457,25 +474,50 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private FrameResult fetchFrame(String base, String key, String previousEtag, int size, int generation) {
+    private FrameResult fetchFrame(BridgeConnection target, String previousEtag, int size, int generation, boolean localDots) {
+        if (target != assetHost) {
+            assetHost = target;
+            petCache = null;
+            retryAnimationsAt = 0;
+        }
+        boolean local = localDots && SystemClock.elapsedRealtime() >= retryAnimationsAt;
+        FrameResult result = fetchImage(target, previousEtag, size, generation, localDots, local, null);
+        if (!result.ok || !local || generation != epoch) return result;
+        try {
+            result.pet = PetLayers.prepare(result.slots, result.bitmap, result.etag, petCache, id -> {
+                FrameResult atlas = fetchImage(target, null, 0, generation, false, false, id);
+                if (atlas.ok) petDownloads++;
+                return atlas.bitmap;
+            });
+            if (result.pet != null) petCache = result.pet;
+            return result;
+        } catch (Exception unavailable) {
+            // The selection can change between the frame and atlas requests.
+            // Show a complete image for now and renegotiate after a short backoff.
+            if (result.bitmap != null) result.bitmap.recycle();
+            retryAnimationsAt = SystemClock.elapsedRealtime() + 5000;
+            return fetchImage(target, null, size, generation, localDots, false, null);
+        }
+    }
+
+    private FrameResult fetchImage(BridgeConnection target, String previousEtag, int size, int generation,
+                                   boolean localDots, boolean localAnimations, String petId) {
         final long started = SystemClock.elapsedRealtimeNanos();
+        int byteLimit = petId == null ? MAX_FRAME_BYTES : 8 * 1024 * 1024;
         HttpURLConnection connection = null;
         try {
             if (generation != epoch) return FrameResult.failure(false);
-            connection = (HttpURLConnection) new URL(base + "/v1/frame?size=" + size).openConnection();
+            connection = target.open(petId == null ? "/v1/frame?size=" + size : "/v1/pet/" + petId);
             activeConnection = connection;
-            connection.setConnectTimeout(TIMEOUT_MS);
-            connection.setReadTimeout(TIMEOUT_MS);
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setRequestProperty("Authorization", "Bearer " + key);
             connection.setRequestProperty("Accept", "image/png");
+            if (localDots) connection.setRequestProperty("X-Agent-Local-Dots", "1");
+            if (localAnimations) connection.setRequestProperty("X-Agent-Local-Animations", "1");
             if (previousEtag != null) connection.setRequestProperty("If-None-Match", previousEtag);
             if (generation != epoch) return FrameResult.failure(false);
             int status = connection.getResponseCode();
             boolean sourceFresh = "true".equalsIgnoreCase(connection.getHeaderField("X-Agent-Source-Fresh"));
             String slots = connection.getHeaderField("X-Agent-Slots");
-            if (slots != null && slots.length() > 16384) slots = null;
+            if (slots != null && slots.length() > 16384) slots = "";
             double renderMs = -1;
             try {
                 double value = Double.parseDouble(connection.getHeaderField("X-Render-Ms"));
@@ -483,7 +525,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
             if (status == 304 && previousEtag != null) return FrameResult.success(null, previousEtag, sourceFresh, slots, 0, elapsedMillis(started), 0, renderMs);
             if (status != 200) return FrameResult.failure(status == 401 || status == 403);
-            if (connection.getContentLengthLong() > MAX_FRAME_BYTES) return FrameResult.failure(false);
+            if (connection.getContentLengthLong() > byteLimit) return FrameResult.failure(false);
             String contentType = connection.getContentType();
             if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("image/png")) {
                 return FrameResult.failure(false);
@@ -493,16 +535,19 @@ public final class MainActivity extends Activity {
                 byte[] buffer = new byte[8192];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
-                    if (generation != epoch || output.size() + count > MAX_FRAME_BYTES) return FrameResult.failure(false);
+                    if (generation != epoch || output.size() + count > byteLimit) return FrameResult.failure(false);
                     output.write(buffer, 0, count);
                 }
                 data = output.toByteArray();
             }
             long decodeStarted = SystemClock.elapsedRealtimeNanos();
+            if (petId != null && !petId.equals(BridgeConnection.hash(data))) return FrameResult.failure(false);
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-            if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 2048 || bounds.outHeight > 2048) {
+            if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 2048 || bounds.outHeight > 2048
+                || (petId != null && (4L * bounds.outWidth * bounds.outHeight > 6 * 1024 * 1024
+                    || !"image/png".equals(bounds.outMimeType)))) {
                 return FrameResult.failure(false);
             }
             Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
@@ -534,17 +579,12 @@ public final class MainActivity extends Activity {
         connectionState.setLayoutParams(placement);
     }
 
-    private SettingsResult exchangeSettings(String base, String key, JSONObject patch, int generation) {
+    private SettingsResult exchangeSettings(BridgeConnection target, JSONObject patch, int generation) {
         HttpURLConnection connection = null;
         try {
             if (generation != epoch) return SettingsResult.failure();
-            connection = (HttpURLConnection) new URL(base + "/v1/settings").openConnection();
+            connection = target.open("/v1/settings");
             activeConnection = connection;
-            connection.setConnectTimeout(TIMEOUT_MS);
-            connection.setReadTimeout(TIMEOUT_MS);
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setRequestProperty("Authorization", "Bearer " + key);
             connection.setRequestProperty("Accept", "application/json");
             if (patch != null) {
                 byte[] body = patch.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -598,6 +638,7 @@ public final class MainActivity extends Activity {
         if (theme == 0 || theme != previousTheme) backExitArmed = false;
         int fps = settings.optInt("android_fps", 30);
         targetFps = fps == 15 || fps == 60 ? fps : 30;
+        image.setFrameRate(targetFps);
         applyContentRotation();
         updateBrightness();
     }
@@ -711,6 +752,14 @@ public final class MainActivity extends Activity {
             status.put("view_height", image.getHeight());
             status.put("frame_width", frameWidth);
             status.put("frame_height", frameHeight);
+            status.put("network_polls", networkPolls);
+            status.put("transport", server.pin.isEmpty() ? "direct" : "wireless");
+            status.put("local_dot_mode", image.localMode());
+            status.put("local_dot_tiles", image.localDotTiles());
+            status.put("local_dot_draws", image.localDotDraws());
+            status.put("pet_downloads", petDownloads);
+            image.animationDiagnostics(status);
+            status.put("streaming_tiles", image.needsStream());
             status.put("received_frames", receivedFrames);
             status.put("drawn_frames", drawnFrames);
             status.put("transition_draws", image.getTransitionDraws());
@@ -760,7 +809,7 @@ public final class MainActivity extends Activity {
             if (feedback != null) feedback.accept(false);
             return;
         }
-        if (!resumed || destroyed || token.isEmpty()) {
+        if (!resumed || destroyed || server.token.isEmpty()) {
             if (feedback != null) feedback.accept(false);
             Toast.makeText(this, "未连接，设置未保存", Toast.LENGTH_SHORT).show();
             return;
@@ -773,11 +822,10 @@ public final class MainActivity extends Activity {
         pendingSaveFeedback = feedback;
         main.removeCallbacks(poll);
         final int generation = epoch;
-        final String requestEndpoint = endpoint;
-        final String requestToken = token;
+        final BridgeConnection target = server;
         try {
             network.execute(() -> {
-                SettingsResult result = exchangeSettings(requestEndpoint, requestToken, patch, generation);
+                SettingsResult result = exchangeSettings(target, patch, generation);
                 main.post(() -> {
                     if (destroyed || !resumed || generation != epoch) return;
                     settingsWritePending = false;
@@ -810,7 +858,7 @@ public final class MainActivity extends Activity {
     private void showDisplaySettings() {
         if (!resumed || destroyed || dialog != null) return;
         if (!settingsConfirmed || settingsSyncFailed) {
-            if (token.isEmpty()) { showConnectionSettings(); return; }
+            if (server.token.isEmpty()) { showConnectionSettings(); return; }
             settingsReady = this::showDisplaySettings;
             lastSettingsFetch = 0;
             showState("读取显示设置…");
@@ -995,20 +1043,40 @@ public final class MainActivity extends Activity {
         presentDialog(next);
     }
 
-    private void showUSBSetup() {
-        if (!resumed || destroyed || dialog != null || !token.isEmpty()) return;
-        presentDialog(new AlertDialog.Builder(this)
-            .setTitle("用 USB 连接 Mac")
-            .setMessage("1. 在开发者选项中打开 USB 调试。\n\n2. 用数据线连接 Mac，解锁后允许 USB 调试。\n\n3. 在 Mac 的 Agent Screen 打开「设备」，点「安装并连接」。")
-            .setNegativeButton("手动配对", (d, which) -> {
-                d.dismiss();
-                main.post(this::showConnectionSettings);
-            })
-            .setPositiveButton("知道了", null).create());
-    }
-
     private void showConnectionSettings() {
         if (!resumed || destroyed || dialog != null) return;
+        presentDialog(new AlertDialog.Builder(this).setTitle("连接 Mac")
+            .setItems(new String[]{"无线配对", "USB 连接", "手动配对"}, (d, which) -> {
+                d.dismiss();
+                main.post(() -> {
+                    if (!resumed || destroyed || dialog != null) return;
+                    if (which == 0) showWirelessSetup();
+                    else if (which == 1) presentDialog(new AlertDialog.Builder(this)
+                        .setTitle("USB 连接")
+                        .setMessage("开启 USB 调试，用线连接 Mac 并允许调试。在 Mac 的「设备」点「安装并连接」。")
+                        .setPositiveButton("完成", null).create());
+                    else showManualSetup();
+                });
+            }).create());
+    }
+
+    private void showWirelessSetup() {
+        cancelPending();
+        wireless = new WirelessSetup(this, network, connection -> {
+            WirelessSetup setup = wireless;
+            if (setup == null) return;
+            wireless = null;
+            setup.pause();
+            setup.dialog.dismiss();
+            saveConnection(connection);
+        });
+        presentDialog(wireless.dialog);
+        wireless.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        wireless.resume();
+    }
+
+    private void showManualSetup() {
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(24), dp(4), dp(24), dp(8));
@@ -1017,14 +1085,14 @@ public final class MainActivity extends Activity {
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setHint("地址");
         address.setContentDescription("服务器地址");
-        address.setText(endpoint);
+        address.setText(server.pin.isEmpty() ? server.endpoint : DEFAULT_ENDPOINT);
         fields.addView(address, new LinearLayout.LayoutParams(-1, -2));
         EditText pairing = new EditText(this);
         pairing.setSingleLine(true);
         pairing.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pairing.setHint("配对码");
         pairing.setContentDescription("配对码");
-        pairing.setText(token);
+        if (server.pin.isEmpty()) pairing.setText(server.token);
         fields.addView(pairing, new LinearLayout.LayoutParams(-1, -2));
         TextView error = new TextView(this);
         error.setTextColor(0xFFFFAAA4);
@@ -1032,7 +1100,7 @@ public final class MainActivity extends Activity {
         fields.addView(error, new LinearLayout.LayoutParams(-1, -2));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(fields);
-        AlertDialog next = new AlertDialog.Builder(this).setTitle("连接")
+        AlertDialog next = new AlertDialog.Builder(this).setTitle("手动配对")
             .setView(scroll).setNegativeButton("取消", null).setPositiveButton("连接", null).create();
         next.setOnShowListener(d -> next.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String validatedAddress;
@@ -1053,7 +1121,7 @@ public final class MainActivity extends Activity {
                 pairing.requestFocus();
                 return;
             }
-            saveConnection(validatedAddress, validatedToken);
+            saveConnection(new BridgeConnection(validatedAddress, validatedToken));
             next.dismiss();
         }));
         presentDialog(next);
@@ -1333,13 +1401,12 @@ public final class MainActivity extends Activity {
         refreshApprovalUi();
         main.removeCallbacks(poll);
         final int generation = epoch;
-        final String requestEndpoint = endpoint;
-        final String requestToken = token;
+        final BridgeConnection target = server;
         final AtomicBoolean attempt = new AtomicBoolean(true);
         pendingApprovalAttempt = attempt;
         network.execute(() -> {
             ApprovalTransport.Lifecycle lifecycle = approvalLifecycle(generation, attempt);
-            ApprovalTransport.Reply refreshed = ApprovalTransport.exchange(requestEndpoint, requestToken, "/v1/approvals", null, lifecycle);
+            ApprovalTransport.Reply refreshed = ApprovalTransport.exchange(target, "/v1/approvals", null, lifecycle);
             JSONObject fresh = null;
             JSONArray requests = refreshed.ok() ? refreshed.body.optJSONArray("requests") : null;
             if (requests != null && requests.length() <= 16) {
@@ -1356,7 +1423,7 @@ public final class MainActivity extends Activity {
                 else if (canDecide(fresh, decision, refreshed.body.optDouble("server_time", Double.POSITIVE_INFINITY)) && lifecycle.current()) {
                     JSONObject command = new JSONObject();
                     try { command.put("decision", decision); } catch (Exception ignored) { }
-                    posted = ApprovalTransport.exchange(requestEndpoint, requestToken, "/v1/approvals/" + card.id, command, lifecycle);
+                    posted = ApprovalTransport.exchange(target, "/v1/approvals/" + card.id, command, lifecycle);
                     failure = approvalFailure(posted);
                 }
             }
@@ -1403,6 +1470,11 @@ public final class MainActivity extends Activity {
         final AlertDialog parent = dialog;
         dialog = next;
         next.setOnDismissListener(d -> {
+            if (wireless != null && wireless.dialog == next) {
+                wireless.pause();
+                wireless = null;
+                if (!server.token.isEmpty()) restartPolling();
+            }
             if (approvalCard != null && approvalCard.dialog == next) {
                 cancelApprovalRestore(approvalCard);
                 if (pendingApprovalAttempt != null) pendingApprovalAttempt.set(false);
@@ -1472,11 +1544,42 @@ public final class MainActivity extends Activity {
         dialog = null;
     }
 
-    private void saveConnection(String newEndpoint, String newToken) {
-        boolean changed = !newEndpoint.equals(endpoint) || !newToken.equals(token);
-        endpoint = newEndpoint;
-        token = newToken;
-        preferences.edit().putString("endpoint", endpoint).putString("token", token).apply();
+    private void stopRediscovery() {
+        if (rediscovery != null) rediscovery.stop();
+        rediscovery = null;
+    }
+
+    private void rediscoverMac() {
+        if (server.pin.isEmpty() || server.serviceName.isEmpty() || rediscovery != null
+                || SystemClock.elapsedRealtime() < nextDiscovery) return;
+        nextDiscovery = SystemClock.elapsedRealtime() + 30000;
+        final int generation = epoch;
+        rediscovery = new MacDiscovery(this, (name, ip) -> {
+            if (ip == null || !server.serviceName.equals(name)) return;
+            String base = WirelessPairing.endpoint(ip);
+            if (server.endpoint.equals(base)) return;
+            stopRediscovery();
+            // A matching Bonjour name is only a hint. Authenticate before replacing the saved IP.
+            BridgeConnection candidate = new BridgeConnection(base, server.token, server.pin, name);
+            network.execute(() -> {
+                SettingsResult result = exchangeSettings(candidate, null, generation);
+                main.post(() -> {
+                    if (result.ok && generation == epoch && !frameConnected && resumed && !destroyed)
+                        saveConnection(candidate);
+                });
+            });
+        });
+        final MacDiscovery search = rediscovery;
+        main.postDelayed(() -> { if (rediscovery == search) stopRediscovery(); }, 12000);
+    }
+
+    private void saveConnection(BridgeConnection connection) {
+        boolean changed = !connection.endpoint.equals(server.endpoint) || !connection.token.equals(server.token)
+                || !connection.pin.equals(server.pin);
+        server = connection;
+        nextDiscovery = 0;
+        preferences.edit().putString("endpoint", server.endpoint).putString("token", server.token)
+                .putString("pin", server.pin).putString("service", server.serviceName).apply();
         etag = null;
         if (changed) {
             // A frame from another host must not appear to belong to the new connection.
@@ -1581,6 +1684,7 @@ public final class MainActivity extends Activity {
     }
 
     private static final class FrameResult {
+        PetLayers pet;
         final Bitmap bitmap;
         final String etag;
         final boolean ok;

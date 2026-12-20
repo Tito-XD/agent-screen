@@ -26,22 +26,27 @@ const MAX_SETTINGS_BODY: usize = 4096;
 const TOKEN_BYTES: usize = 32;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
 
+mod wireless;
+
 struct Options {
     bind: SocketAddr,
     root: PathBuf,
     token_file: PathBuf,
     fixture: Option<PathBuf>,
+    managed: bool,
 }
 
 impl Options {
     fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
-        let mut bind = "127.0.0.1:18404".parse()?;
+        let mut bind: SocketAddr = "127.0.0.1:18404".parse()?;
         let mut root = common::root();
         let mut token_file = None;
         let mut fixture = None;
+        let mut managed = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--managed" => managed = true,
                 "--bind" => {
                     bind = args.next().context("--bind needs an IP address and port")?
                         .parse().context("Invalid bind address")?;
@@ -51,15 +56,20 @@ impl Options {
                     token_file = Some(PathBuf::from(args.next().context("--token-file needs a path")?));
                 }
                 "--fixture" => fixture = Some(PathBuf::from(args.next().context("--fixture needs a path")?)),
-                _ => bail!("Usage: agent-screen android-bridge [--bind 127.0.0.1:18404] [--root DIRECTORY] [--token-file FILE] [--fixture FILE]"),
+                _ => bail!("Usage: agent-screen android-bridge [--managed] [--bind 127.0.0.1:18404] [--root DIRECTORY] [--token-file FILE] [--fixture FILE]"),
             }
         }
+        ensure!(
+            !managed || bind.ip().is_loopback(),
+            "Managed USB must use loopback"
+        );
         let token_file = token_file.unwrap_or_else(|| root.join("runtime/android/bridge-token"));
         Ok(Self {
             bind,
             root,
             token_file,
             fixture,
+            managed,
         })
     }
 }
@@ -202,14 +212,47 @@ fn json_content_type(request: &Request) -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
 }
 
-fn read_request(stream: &mut TcpStream, token: &str) -> Result<Request> {
-    stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
-    let start = Instant::now();
+// Apply a single deadline to all socket reads, including TLS handshakes.
+struct Socket {
+    stream: TcpStream,
+    start: Instant,
+}
+
+impl Socket {
+    fn new(stream: TcpStream) -> std::io::Result<Self> {
+        stream.set_nodelay(true)?;
+        stream.set_write_timeout(Some(HEADER_TIMEOUT))?;
+        Ok(Self {
+            stream,
+            start: Instant::now(),
+        })
+    }
+}
+
+impl Read for Socket {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = HEADER_TIMEOUT.saturating_sub(self.start.elapsed());
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(bytes)
+    }
+}
+
+impl Write for Socket {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn read_request(stream: &mut impl Read, token: &str) -> Result<Request> {
     let mut data = Vec::with_capacity(1024);
     let mut buffer = [0u8; 1024];
     loop {
-        ensure!(start.elapsed() < HEADER_TIMEOUT, "Request timed out");
-        stream.set_read_timeout(Some(HEADER_TIMEOUT.saturating_sub(start.elapsed())))?;
         let count = stream.read(&mut buffer)?;
         ensure!(count > 0, "Incomplete request");
         data.extend_from_slice(&buffer[..count]);
@@ -225,8 +268,6 @@ fn read_request(stream: &mut TcpStream, token: &str) -> Result<Request> {
             ensure!(data.len() - end <= length, "Unexpected request body");
             request.body.extend_from_slice(&data[end..]);
             while request.body.len() < length {
-                ensure!(start.elapsed() < HEADER_TIMEOUT, "Request timed out");
-                stream.set_read_timeout(Some(HEADER_TIMEOUT.saturating_sub(start.elapsed())))?;
                 let remaining = (length - request.body.len()).min(buffer.len());
                 let count = stream.read(&mut buffer[..remaining])?;
                 ensure!(count > 0, "Incomplete request body");
@@ -244,7 +285,7 @@ fn authorized(request: &Request, token: &str) -> bool {
         .get("authorization")
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
-    if supplied.len() != token.len() {
+    if token.is_empty() || supplied.len() != token.len() {
         return false;
     }
     supplied
@@ -668,7 +709,7 @@ fn opaque_slot_id(prefix: &str, identity: &Value) -> String {
 }
 
 /// Identify semantic tiles independently of their position and animated pixels.
-/// Only opaque digests and a bounded state enum enter the HTTP header.
+/// Never put task text, source paths or raw session IDs in the header.
 fn slot_metadata(panel: &common::Panel, view: &Value, geometry: SlotGeometry) -> Value {
     let task = panel.meta["theme"] == "classic" && view["mode"] == "work";
     let state = if task {
@@ -711,7 +752,13 @@ fn slot_metadata(panel: &common::Panel, view: &Value, geometry: SlotGeometry) ->
         "x":geometry.x,"y":geometry.y,"w":geometry.size,"h":geometry.size})
 }
 
-fn frame_metadata(layout: &str, size: u32, slots: Vec<Value>) -> Option<String> {
+fn frame_metadata(
+    layout: &str,
+    size: u32,
+    slots: Vec<Value>,
+    local_dots: bool,
+    local_animations: bool,
+) -> Option<String> {
     if slots.is_empty() || slots.len() > 4 {
         return None;
     }
@@ -721,11 +768,18 @@ fn frame_metadata(layout: &str, size: u32, slots: Vec<Value>) -> Option<String> 
             return None;
         }
     }
-    let encoded =
-        serde_json::to_string(&json!({"v":1,"layout":layout,"size":size,"slots":slots})).ok()?;
+    let mut value = json!({"v":1,"layout":layout,"size":size,"slots":slots});
+    if local_dots {
+        value["local_dots"] = json!(true);
+    }
+    if local_animations {
+        value["local_animations"] = json!(true);
+    }
+    let encoded = serde_json::to_string(&value).ok()?;
     // Defensive fallback preserves the PNG protocol if a future renderer
     // supplies ambiguous tiles. Clients can display the complete bitmap.
-    (encoded.len() <= 4096 && encoded.is_ascii()).then_some(encoded)
+    (encoded.len() <= if local_animations { 7168 } else { 4096 } && encoded.is_ascii())
+        .then_some(encoded)
 }
 
 struct Response {
@@ -775,13 +829,11 @@ impl Response {
             Some(view["statistics_live"] == true && view["statistics_unavailable"] != true);
         self
     }
-    fn write(self, stream: &mut TcpStream) -> Result<Vec<(usize, FrameDelivery)>> {
+    fn write(self, stream: &mut impl Write) -> Result<Vec<(usize, FrameDelivery)>> {
         use std::fmt::Write as _;
-        // Small headers must not wait for a delayed ACK before the PNG body.
-        stream.set_nodelay(true)?;
-        stream.set_write_timeout(Some(Duration::from_secs(3)))?;
         let reason = match self.code {
             200 => "OK",
+            202 => "Accepted",
             304 => "Not Modified",
             400 => "Bad Request",
             401 => "Unauthorized",
@@ -796,6 +848,9 @@ impl Response {
         // Assemble headers before writing so TCP_NODELAY does not turn each
         // formatting fragment into a separate small socket write.
         let mut headers = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nConnection: close\r\nCache-Control: private, no-cache\r\nX-Content-Type-Options: nosniff\r\n", self.code, reason, self.content_type);
+        if self.content_type == "image/png" {
+            headers.push_str("Vary: X-Agent-Local-Dots, X-Agent-Local-Animations\r\n");
+        }
         if self.code != 304 {
             write!(headers, "Content-Length: {}\r\n", self.body.len())?;
         }
@@ -823,6 +878,7 @@ impl Response {
         headers.push_str("\r\n");
         stream.write_all(headers.as_bytes())?;
         stream.write_all(&self.body)?;
+        stream.flush()?;
         Ok(self.deliveries)
     }
 }
@@ -830,6 +886,12 @@ impl Response {
 struct FrameDelivery {
     panel: common::Panel,
     focus: Value,
+}
+
+struct ComposedFrame {
+    canvas: RgbImage,
+    metadata: Option<String>,
+    deliveries: Vec<(usize, FrameDelivery)>,
 }
 
 impl FrameDelivery {
@@ -866,7 +928,11 @@ impl Presentation {
     /// not an Android display ACK. Failed writes never start reading intervals.
     fn transmitted(&mut self, delivery: &FrameDelivery, elapsed: f64) {
         self.titles.displayed(&delivery.focus, elapsed);
-        self.details.displayed(&delivery.panel, elapsed);
+        // Preserve the reading interval even when the APK is still revealing
+        // a long explanation. Only the first delivery starts a page's timer.
+        let reveal = delivery.panel.meta["reveal_ms"].as_u64().unwrap_or(0);
+        self.details
+            .displayed(&delivery.panel, elapsed + reveal as f64 / 1000.);
     }
 }
 
@@ -1039,6 +1105,10 @@ impl Bridge {
     }
 
     fn handle(&mut self, request: &Request) -> Response {
+        self.respond(request, authorized(request, &self.token))
+    }
+
+    fn respond(&mut self, request: &Request, authenticated: bool) -> Response {
         if request.method != "GET"
             && !(request.method == "POST"
                 && (request.target == "/v1/settings" || approval_target(&request.target).is_some()))
@@ -1058,8 +1128,14 @@ impl Bridge {
                 frame_metadata: None,
             };
         }
-        if !authorized(request, &self.token) {
+        if !authenticated {
             return Response::error(401, "unauthorized");
+        }
+        if let Some(id) = request.target.strip_prefix("/v1/pet/") {
+            return match render::idle_pet::local_sheet(&self.root, id) {
+                Some(sheet) => Response::data("image/png", sheet.as_ref().clone(), request),
+                None => Response::error(404, "not_found"),
+            };
         }
         let route = match route(&request.target) {
             Ok(Some(route)) => route,
@@ -1088,38 +1164,85 @@ impl Bridge {
                 let elapsed = self.fixture.as_ref().map(|fixture| common::number(&fixture["elapsed"], 0.)).unwrap_or_else(|| self.start.elapsed().as_secs_f64());
                 let layout = settings["android_layout"].as_str().filter(|layout| common::ANDROID_LAYOUTS.contains(layout)).unwrap_or("single");
                 let geometry = layout_geometry(layout, size);
-                let slots = match slot_views(&view, theme, task, geometry.len(), elapsed, &settings) {
+                let mut slots = match slot_views(&view, theme, task, geometry.len(), elapsed, &settings) {
                     Ok(slots) => slots,
                     Err(_) => return Response::error(400, "task_unavailable"),
                 };
                 let phase = self.fixture.as_ref().map(|fixture| common::number(&fixture["phase"], 0.)).unwrap_or_else(|| elapsed.rem_euclid(render::dot_period_seconds()) / render::dot_period_seconds());
-                let mut canvas = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
-                let mut deliveries = vec![];
-                let mut metadata = vec![];
-                for (index, (mut slot, geometry)) in slots.into_iter().zip(geometry).enumerate() {
-                    if self.fixture.is_none() {
+                if self.fixture.is_none() {
+                    for (index, slot) in slots.iter_mut().enumerate() {
                         slot["now"] = json!(at);
                         slot["_animation_seconds"] = json!(0.);
-                        if self.presentations[index].prepare(&self.root, &mut slot, elapsed).is_err() {
+                        if self.presentations[index].prepare(&self.root, slot, elapsed).is_err() {
                             return Response::error(503, "render_unavailable");
                         }
                     }
-                    let panel = match render::render_small_native(&self.root, &slot, &settings, elapsed, phase, geometry.size) {
-                        Ok(panel) => panel,
-                        Err(_) => return Response::error(503, "render_unavailable"),
-                    };
-                    image::imageops::overlay(&mut canvas, &panel.image, geometry.x as i64, geometry.y as i64);
-                    metadata.push(slot_metadata(&panel, &slot, geometry));
-                    if self.fixture.is_none() { deliveries.push((index, FrameDelivery::new(panel, &slot))); }
                 }
-                let mut response = match self.image_response(&canvas, request) {
+                let local_dots = request.headers.get("x-agent-local-dots").is_some_and(|v| v == "1");
+                let local_animations = local_dots && request.headers.get("x-agent-local-animations").is_some_and(|v| v == "1");
+                for slot in &mut slots {
+                    slot["_local_animations"] = json!(local_animations);
+                }
+                let compose = |local_dots: bool| -> Result<ComposedFrame> {
+                    let render = if local_dots {
+                        render::render_small_local_dots
+                    } else {
+                        render::render_small_native
+                    };
+                    let mut canvas = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
+                    let mut deliveries = vec![];
+                    let mut metadata = vec![];
+                    for (index, (slot, &rect)) in slots.iter().zip(&geometry).enumerate() {
+                        let panel = render(&self.root, slot, &settings, elapsed, phase, rect.size)?;
+                        image::imageops::overlay(&mut canvas, &panel.image, rect.x.into(), rect.y.into());
+                        let mut entry = slot_metadata(&panel, slot, rect);
+                        if local_dots {
+                            for key in ["dots", "sky", "pet", "text"] {
+                                if let Some(spec) = panel.meta.get(key) {
+                                    entry[key] = spec.clone();
+                                }
+                            }
+                            // The clock and task timers change at most once per second.
+                            // Keep fast polling for continuously animated server pixels.
+                            if settings["animation"] != false
+                                && ((matches!(common::string(&panel.meta["theme"]), "sky" | "pet")
+                                    && entry["sky"].is_null() && entry["pet"].is_null())
+                                    || (panel.meta["text_complete"] == false && entry["text"].is_null()))
+                            {
+                                entry["animated"] = json!(true);
+                            }
+                        }
+                        metadata.push(entry);
+                        if self.fixture.is_none() {
+                            deliveries.push((index, FrameDelivery::new(panel, slot)));
+                        }
+                    }
+                    Ok(ComposedFrame {
+                        canvas,
+                        metadata: frame_metadata(layout, size, metadata, local_dots, local_dots && local_animations),
+                        deliveries,
+                    })
+                };
+                // A base without an unambiguous overlay description is incomplete.
+                // Retry the same prepared pages, never advancing the pagers twice.
+                let frame = match compose(local_dots).and_then(|frame| {
+                    if local_dots && frame.metadata.is_none() {
+                        compose(false)
+                    } else {
+                        Ok(frame)
+                    }
+                }) {
+                    Ok(frame) => frame,
+                    Err(_) => return Response::error(503, "render_unavailable"),
+                };
+                let mut response = match self.image_response(&frame.canvas, request) {
                     Ok(response) => response.freshness(&view),
                     Err(_) => return Response::error(503, "render_unavailable"),
                 };
-                response.deliveries = deliveries;
+                response.deliveries = frame.deliveries;
                 response.render_ms = Some(render_start.elapsed().as_secs_f64() * 1000.);
                 // Even a pixel-identical 304 can represent a different task.
-                response.frame_metadata = frame_metadata(layout, size, metadata);
+                response.frame_metadata = frame.metadata;
                 response
             }
             Route::Health | Route::Settings | Route::Approvals | Route::ApprovalDecision(_) => unreachable!(),
@@ -1158,7 +1281,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     } else {
         None
     };
-    let mut bridge = Bridge {
+    let bridge = Bridge {
         collector: Collector::new(&options.root),
         root: options.root,
         idle_timer: SmallIdleTimer::default(),
@@ -1174,23 +1297,38 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
         "{}",
         json!({"ok":true,"event":"listening","address":listener.local_addr()?.to_string(),"version":1,"fixture":bridge.fixture.is_some()})
     );
-    for stream in listener.incoming() {
-        let Ok(mut stream) = stream else {
+    if options.managed {
+        return wireless::run(listener, bridge);
+    }
+    serve_http(listener, &std::sync::Mutex::new(bridge));
+    Ok(())
+}
+
+fn serve_http(listener: TcpListener, bridge: &std::sync::Mutex<Bridge>) {
+    let token = bridge.lock().unwrap().token.clone();
+    for stream in listener.incoming().flatten() {
+        let Ok(mut stream) = Socket::new(stream) else {
             continue;
         };
-        let response = match read_request(&mut stream, &bridge.token) {
+        let request = read_request(&mut stream, &token);
+        let mut bridge = bridge.lock().unwrap();
+        let response = match request {
             Ok(request) => bridge.handle(&request),
             Err(_) => Response::error(400, "invalid_request"),
         };
-        // Broken clients are normal. Never log headers, snapshots or titles.
-        if let Ok(deliveries) = response.write(&mut stream) {
-            let elapsed = bridge.start.elapsed().as_secs_f64();
+        bridge.send(response, &mut stream);
+    }
+}
+
+impl Bridge {
+    fn send(&mut self, response: Response, stream: &mut impl Write) {
+        if let Ok(deliveries) = response.write(stream) {
+            let elapsed = self.start.elapsed().as_secs_f64();
             for (index, delivery) in deliveries {
-                bridge.presentations[index].transmitted(&delivery, elapsed);
+                self.presentations[index].transmitted(&delivery, elapsed);
             }
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1947,7 +2085,7 @@ mod tests {
             first["id"]
         );
         assert!(
-            frame_metadata("dual", 720, vec![first.clone(), first]).is_none(),
+            frame_metadata("dual", 720, vec![first.clone(), first], true, true).is_none(),
             "Ambiguous identities must fall back to the complete bitmap"
         );
     }
@@ -2039,5 +2177,207 @@ mod tests {
             next_meta["slots"][0]["id"],
             opaque_slot_id("t", &json!(["codex", "b"]))
         );
+    }
+
+    fn dot_fixture(root: &Path) -> Bridge {
+        let fonts = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("fonts");
+        std::os::unix::fs::symlink(fonts, root.join("fonts")).unwrap();
+        test_bridge(
+            root,
+            Some(json!({
+                "view": {"mode":"work","now":1794137640.,"pages":[
+                    {"source":"codex","session_id":"private-id","state":"working","title":"private-title"}
+                ]},
+                "settings":{"animation":true,"color_mode":"custom","custom_color":"#34AE07"},
+                "elapsed":0., "phase":0.
+            })),
+        )
+    }
+
+    fn dot_request(size: u32) -> Request {
+        let mut r = request(&format!("/v1/frame?size={size}"), Some("secret"));
+        r.headers.insert("x-agent-local-dots".into(), "1".into());
+        r
+    }
+
+    fn header(response: &Response) -> Value {
+        let header = response.frame_metadata.as_deref().unwrap();
+        assert!(!header.contains("private"));
+        serde_json::from_str(header).unwrap()
+    }
+
+    #[test]
+    fn local_animation_negotiation_is_per_request_and_keeps_static_tiles_intact() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bridge = dot_fixture(root.path());
+        bridge.fixture.as_mut().unwrap()["settings"]["android_layout"] = json!("quad");
+        let mut r = dot_request(720);
+        r.headers
+            .insert("x-agent-local-animations".into(), "1".into());
+        let base = bridge.handle(&r);
+        let spec = header(&base);
+        assert_eq!(spec["local_animations"], true);
+        assert!(spec["slots"][0]["text"].is_object());
+        assert!(spec["slots"][0]["dots"].is_object());
+        assert!(spec["slots"][3]["sky"].is_object());
+        assert!(spec["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s.get("animated").is_none()));
+        bridge.fixture.as_mut().unwrap()["phase"] = json!(0.37);
+        r.headers.insert("if-none-match".into(), base.etag.unwrap());
+        let cached = bridge.handle(&r);
+        assert_eq!(cached.code, 304);
+        assert_eq!(header(&cached), spec);
+        r.headers
+            .insert("x-agent-local-animations".into(), "2".into());
+        let old = header(&bridge.handle(&r));
+        assert!(old.get("local_animations").is_none());
+        assert_eq!(old["slots"][3]["animated"], true);
+        assert!(old["slots"][0].get("text").is_none());
+        r.headers
+            .insert("x-agent-local-animations".into(), "1".into());
+        r.headers.remove("if-none-match");
+        bridge.fixture.as_mut().unwrap()["settings"]["animation"] = json!(false);
+        let still = bridge.handle(&r);
+        let legacy = bridge.handle(&request("/v1/frame?size=720", Some("secret")));
+        assert_eq!(still.body, legacy.body);
+        for tile in header(&still)["slots"].as_array().unwrap() {
+            for layer in ["sky", "pet", "text", "dots", "animated"] {
+                assert!(tile.get(layer).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn local_reveal_reserves_reading_time_once_per_transmitted_page() {
+        let root = tempfile::tempdir().unwrap();
+        let _bridge = dot_fixture(root.path());
+        let mut p = Presentation::default();
+        let mut view = json!({"mode":"work","holding_request":true,"now":1794137640.,
+            "_local_animations":true,"pages":[{"source":"codex","state":"approval",
+            "session_id":"synthetic","title":"测试","detail_kind":"approval",
+            "detail_id":"check","detail":"等待确认，检查本地动画。".repeat(12)}]});
+        p.prepare(root.path(), &mut view, 0.).unwrap();
+        let panel = render::render_small_local_dots(
+            root.path(),
+            &view,
+            &json!({"animation":true,"show_title":true}),
+            0.,
+            0.,
+            360,
+        )
+        .unwrap();
+        let duration = panel.meta["reveal_ms"].as_u64().unwrap() as f64 / 1000.;
+        assert!(duration > 0.);
+        let sent = FrameDelivery::new(panel, &view);
+        p.transmitted(&sent, 0.);
+        p.transmitted(&sent, 2.);
+        p.prepare(root.path(), &mut view, 2.5).unwrap();
+        assert_eq!(view["pages"][0]["detail_page"], 0);
+        p.prepare(root.path(), &mut view, 2.5 + duration + 0.001)
+            .unwrap();
+        assert_eq!(view["pages"][0]["detail_page"], 1);
+    }
+
+    #[test]
+    fn local_dots_change_only_the_sprite_and_keep_304_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bridge = dot_fixture(root.path());
+        let mut r = dot_request(361);
+        let base = bridge.handle(&r);
+        let spec = header(&base);
+        assert_eq!(spec["local_dots"], true);
+        assert_eq!(
+            spec["slots"][0]["dots"],
+            json!({
+                "pattern":"agent_status","fg":[52,174,7],"bg":[14,16,15],"x":229,"y":156,"size":96
+            })
+        );
+        assert!(spec["slots"][0].get("animated").is_none());
+        let mut unsupported = dot_request(361);
+        unsupported
+            .headers
+            .insert("x-agent-local-dots".into(), "2".into());
+        let full = bridge.handle(&unsupported);
+        assert!(header(&full).get("local_dots").is_none());
+        assert!(header(&full)["slots"][0].get("dots").is_none());
+        assert_ne!(base.etag, full.etag);
+        let pixels = image::load_from_memory(&base.body).unwrap().to_rgb8();
+        let legacy = image::load_from_memory(&full.body).unwrap().to_rgb8();
+        for (x, y, pixel) in pixels.enumerate_pixels() {
+            if (229..325).contains(&x) && (156..252).contains(&y) {
+                assert_eq!(pixel.0, [14, 16, 15]);
+            } else {
+                assert_eq!(pixel, legacy.get_pixel(x, y));
+            }
+        }
+        r.headers.insert("if-none-match".into(), base.etag.unwrap());
+        bridge.fixture.as_mut().unwrap()["phase"] = json!(0.78);
+        let again = bridge.handle(&r);
+        assert_eq!(again.code, 304);
+        assert_eq!(again.frame_metadata, base.frame_metadata);
+        bridge.fixture.as_mut().unwrap()["settings"]["dot_pattern"] = json!("thinking");
+        let changed = bridge.handle(&r);
+        assert_eq!(changed.code, 304);
+        assert!(changed.body.is_empty());
+        assert_eq!(header(&changed)["slots"][0]["dots"]["pattern"], "thinking");
+        let mut response = Vec::new();
+        changed.write(&mut response).unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.contains("Vary: X-Agent-Local-Dots, X-Agent-Local-Animations\r\n"));
+        assert!(response.contains("X-Agent-Slots: "));
+    }
+
+    #[test]
+    fn local_dots_follow_tiles_and_do_not_cover_detail_or_approval_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bridge = dot_fixture(root.path());
+        let fixture = bridge.fixture.as_mut().unwrap();
+        fixture["settings"]["android_layout"] = json!("quad");
+        fixture["view"]["holding_request"] = json!(true);
+        fixture["view"]["pages"] = json!([
+            {"source":"codex","session_id":"private-1","state":"approval","detail_id":"private-approval"},
+            {"source":"claude","session_id":"private-2","state":"working"},
+            {"source":"codex","session_id":"private-3","state":"working","detail_page":1,
+             "detail_kind":"step","detail":"private-step","_text_reveal":{"complete":false}},
+            {"source":"opencode","session_id":"private-4","state":"working"}
+        ]);
+        let slots = &header(&bridge.handle(&dot_request(720)))["slots"];
+        assert_eq!(slots[0]["state"], "approval");
+        assert!(slots[0]["request_id"].is_string());
+        assert!(slots[0].get("dots").is_none());
+        assert!(slots[2].get("dots").is_none());
+        assert_eq!(slots[2]["animated"], true);
+        for i in [1, 3] {
+            assert_eq!(slots[i]["x"], 360);
+            assert_eq!(slots[i]["dots"]["x"], 228);
+            assert_eq!(slots[i]["dots"]["y"], 156);
+            assert_eq!(slots[i]["dots"]["size"], 96);
+        }
+    }
+
+    #[test]
+    fn local_dots_preserve_other_animations_and_static_mode() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bridge = dot_fixture(root.path());
+        bridge.fixture.as_mut().unwrap()["settings"]["android_layout"] = json!("quad");
+        let mixed = header(&bridge.handle(&dot_request(240)));
+        assert!(mixed["slots"][0]["dots"].is_object());
+        assert_eq!(mixed["slots"][3]["animated"], true); // Sky
+        for slot in &mixed["slots"].as_array().unwrap()[1..] {
+            assert!(slot.get("dots").is_none());
+        }
+        bridge.fixture.as_mut().unwrap()["settings"]["animation"] = json!(false);
+        let still = bridge.handle(&dot_request(240));
+        for slot in header(&still)["slots"].as_array().unwrap() {
+            assert!(slot.get("dots").is_none() && slot.get("animated").is_none());
+        }
+        let legacy = bridge.handle(&request("/v1/frame?size=240", Some("secret")));
+        assert_eq!(still.body, legacy.body);
     }
 }

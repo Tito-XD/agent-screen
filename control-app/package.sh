@@ -18,9 +18,14 @@ ditto -c -k --keepParent --noextattr --norsrc "$stage/Agent Screen.app" "$stage/
 ditto -x -k "$stage/release.zip" "$stage/verify"
 checked="$stage/verify/Agent Screen.app"
 codesign --verify --deep --strict "$checked"
-xcrun swiftc -swift-version 5 -module-cache-path "${TMPDIR:-/tmp}/agent-screen-swift-module-cache" \
-    control-app/BundledRuntime.swift control-app/tests/CheckBundle.swift -o "$stage/check-bundle"
+cp control-app/{BundledRuntime,AndroidBridge,AndroidWireless}.swift control-app/tests/{CheckBundle,CheckAndroid}.swift "$stage/"
+cache="${TMPDIR:-/tmp}/agent-screen-swift-module-cache"
+xcrun swiftc -swift-version 5 -module-cache-path "$cache" \
+    "$stage"/{BundledRuntime,CheckBundle}.swift -o "$stage/check-bundle"
 "$stage/check-bundle" "$checked"
+xcrun swiftc -swift-version 5 -module-cache-path "$cache" \
+    "$stage"/{BundledRuntime,AndroidBridge,AndroidWireless,CheckAndroid}.swift -o "$stage/check-android"
+"$stage/check-android"
 cmp android/dist/agent-screen.apk "$checked/Contents/Resources/android/dist/agent-screen.apk"
 diff -qr "$stage/Agent Screen.app" "$checked"
 mv "$stage/release.zip" "$archive"
